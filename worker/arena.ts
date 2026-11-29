@@ -76,16 +76,27 @@ export class Arena extends DurableObject<Env> {
     p.creator = isCreatorName(p.name) || this.owners().includes(p.id) || undefined;
   }
 
+  /** A free display name (online names are unique, case-insensitive). */
+  private uniqueName(wanted: string, id: string) {
+    let name = wanted, k = name.toLowerCase(), i = 2;
+    while (this.names.has(k) && this.names.get(k) !== id) { name = `${wanted.slice(0, 13)}${i++}`; k = name.toLowerCase(); }
+    return name;
+  }
+
   private db(): HubDb {
     const put = async (p: Profile) => { this.markCreator(p); syncUnlocks(p); this.profiles.set(p.id, p); await this.ctx.storage.put(`p:${p.id}`, p); };
     return {
       loadOrCreate: async (token, name) => {
-        const id = token ? this.tokens.get(token) : undefined;
-        const existing = id ? this.profiles.get(id) : undefined;
+        const known = token ? this.tokens.get(token) : undefined;
+        const existing = known ? this.profiles.get(known) : undefined;
         if (existing) { this.markCreator(existing); return ensureProfile(existing); }
         const bytes = new Uint8Array(24); crypto.getRandomValues(bytes);
+        const id = crypto.randomUUID();
+        // claim a unique name before anything is saved, so nobody briefly holds the creator's name
+        name = this.uniqueName(name, id);
+        this.names.set(name.toLowerCase(), id);
         const p: Profile = ensureProfile({
-          id: crypto.randomUUID(), token: [...bytes].map((b) => b.toString(16).padStart(2, '0')).join(''), name, level: 1, xp: 0, coins: 0, wins: 0, kills: 0, matches: 0,
+          id, token: [...bytes].map((b) => b.toString(16).padStart(2, '0')).join(''), name, level: 1, xp: 0, coins: 0, wins: 0, kills: 0, matches: 0,
           cosmetics: { character: 0, hair: 0, primary: '#A8E66A', accent: '#F3F6F2' },
           unlocked: SHOP.filter((s) => s.price === 0 && !s.level && !s.creator).map((s) => s.id),
         });
@@ -96,8 +107,7 @@ export class Arena extends DurableObject<Env> {
       save: put,
       topPlayers: async (n) => [...this.profiles.values()].filter((p) => p.matches > 0).sort((a, b) => (b.rp ?? 0) - (a.rp ?? 0) || b.wins - a.wins).slice(0, n),
       claimName: async (p, wanted) => {
-        let name = wanted, k = name.toLowerCase(), i = 2;
-        while (this.names.has(k) && this.names.get(k) !== p.id) { name = `${wanted.slice(0, 13)}${i++}`; k = name.toLowerCase(); }
+        const name = this.uniqueName(wanted, p.id), k = name.toLowerCase();
         const old = p.name.toLowerCase();
         if (this.names.get(old) === p.id && old !== k) this.names.delete(old);
         this.names.set(k, p.id);
