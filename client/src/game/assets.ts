@@ -262,6 +262,37 @@ function buildTonfa() {
   return g;
 }
 
+function buildRayLaser() {
+  // a hand-held ray emitter: grip, white body, glowing coils and a crystal focus
+  const g = new THREE.Group();
+  const glow = new THREE.MeshBasicMaterial({ color: '#C8FF9A', toneMapped: false });
+  g.add(cyl(0.04, 0.045, 0.16, toon(G.dark), 0.0));
+  g.add(cyl(0.075, 0.06, 0.42, toon(G.off), 0.27, 12));
+  for (let i = 0; i < 3; i++) { const r = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.016, 6, 16), glow); r.rotation.x = Math.PI / 2; r.position.y = 0.16 + i * 0.1; g.add(r); }
+  g.add(box(0.03, 0.2, 0.09, toon(G.green), 0, 0.3, 0.07));
+  const tip = new THREE.Mesh(new THREE.OctahedronGeometry(0.06), glow); tip.position.y = 0.52; tip.scale.y = 1.6; g.add(tip);
+  return g;
+}
+function buildPlasma() {
+  const g = new THREE.Group();
+  g.add(cyl(0.035, 0.04, 0.26, toon(G.dark), 0.02, 10));
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.05, 0.014, 6, 16), toon(G.green, { emissive: G.green, ei: 1 })); ring.rotation.x = Math.PI / 2; ring.position.y = 0.15; g.add(ring);
+  const core = new THREE.Mesh(new THREE.CapsuleGeometry(0.028, 0.95, 4, 10), new THREE.MeshBasicMaterial({ color: '#F2FFE6', toneMapped: false }));
+  core.position.y = 0.68; g.add(core);
+  const aura = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.95, 4, 10), new THREE.MeshBasicMaterial({ color: G.green, transparent: true, opacity: 0.45, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+  aura.position.y = 0.68; g.add(aura);
+  return g;
+}
+function buildRailLance() {
+  const g = new THREE.Group();
+  const glow = new THREE.MeshBasicMaterial({ color: '#E6FFD0', toneMapped: false });
+  g.add(cyl(0.035, 0.035, 1.5, toon(G.dark), 0.35, 8));
+  for (const s of [-1, 1]) g.add(box(0.025, 0.85, 0.05, toon(G.off), s * 0.055, 0.9, 0));
+  for (let i = 0; i < 4; i++) { const c = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.014, 6, 14), glow); c.rotation.x = Math.PI / 2; c.position.y = 0.6 + i * 0.16; g.add(c); }
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.34, 8), toon(G.white)); tip.position.y = 1.5; g.add(tip);
+  return g;
+}
+
 /** Rarity + mastery variant glow. Materials are cloned per weapon so glows never leak between fighters. */
 export function applyWeaponLook(obj: THREE.Object3D, rarity: number, variant: number) {
   const glow = Math.max([0, 0.12, 0.3, 0.55][rarity] ?? 0, [0, 0.22, 0.42, 0.75][variant] ?? 0);
@@ -301,6 +332,9 @@ export function createWeapon(w: WeaponId, rarity = 0, variant = 0): [THREE.Objec
     case 'fans': out = [buildFan(), buildFan()]; break;
     case 'kusarigama': out = [buildSickle(), null]; break;
     case 'tonfa': out = [buildTonfa(), buildTonfa()]; break;
+    case 'raylaser': out = [buildRayLaser(), null]; break;
+    case 'plasma': out = [buildPlasma(), null]; break;
+    case 'raillance': out = [buildRailLance(), null]; break;
     default: out = [null, null];
   }
   for (const o of out) if (o) applyWeaponLook(o, rarity, variant);

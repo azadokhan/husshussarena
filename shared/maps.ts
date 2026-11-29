@@ -236,7 +236,7 @@ function buildDojo(): MapDef {
   }
   // weapon rack along the west side (one of every weapon)
   const weaponSpawns: [number, number, number][] = [];
-  for (let i = 0; i < 15; i++) weaponSpawns.push([-17, 0.3, -12.6 + i * 1.8]);
+  for (let i = 0; i < 18; i++) weaponSpawns.push([-17, 0.3, -13.6 + i * 1.6]);
   // 0: player, 1: master, 2-4: dummies
   const spawns: [number, number, number][] = [[0, 0.3, 9], [0, 1.3, -15], [10, 0.3, -4], [11, 0.3, 0], [10, 0.3, 4]];
   return { id: 'dojo', name: 'Midori Dojo', half, ground: true, killY: -20, boxes, trees, weaponSpawns, spawns };

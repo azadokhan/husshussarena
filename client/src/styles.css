@@ -420,3 +420,8 @@ nav { overflow-x: auto; }
 .net-pill::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #C9CFC8; }
 .net-pill.on::before { background: #A8E66A; box-shadow: 0 0 0 3px rgba(168,230,106,.35); }
 .net-pill.off::before { background: #202720; }
+
+.set-row.account { flex-direction: column; align-items: stretch; gap: 8px; }
+.acct { display: flex; gap: 6px; align-items: center; }
+.acct code { flex: 1; font-size: 11px; padding: 7px 9px; border-radius: 8px; background: #F3F6F2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct input { flex: 1; font: inherit; font-size: 12px; padding: 7px 9px; border-radius: 8px; border: 1.5px solid #E3E8E1; }

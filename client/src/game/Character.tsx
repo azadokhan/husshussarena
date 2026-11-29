@@ -36,11 +36,15 @@ const ATK: Record<WeaponId, { light: string[]; heavy: string; air: string }> = {
   fans: { light: [DS, DC, SP2], heavy: 'Spellcast_Shoot', air: DC },
   kusarigama: { light: [S1, S1D, 'Throw'], heavy: 'Throw', air: C1 },
   tonfa: { light: [DT, DS, DC], heavy: KK, air: DC },
+  raylaser: { light: ['Spellcast_Shoot', 'Spellcast_Shoot', 'Spellcast_Shoot'], heavy: 'Spellcast_Shoot', air: 'Spellcast_Shoot' },
+  plasma: { light: [S1, S1D, C1, SP2], heavy: SP2, air: C1 },
+  raillance: { light: [T2, T2, T1], heavy: 'Spellcast_Shoot', air: C2 },
 };
 const SMASH_CLIP: Record<string, [string, number, boolean]> = {
   burst: [S1D, 0.5, false], iaido: [S1, 0.45, false], cyclone: [SPN, 0.9, true], quake: [C2, 0.6, false], nova: ['Spellcast_Raise', 0.55, false],
   cleave: [SP2, 0.6, false], pierce: [T2, 0.55, false], vortex: [SPN, 0.9, true], rising: [S1D, 0.5, false], flurry: [T1, 0.16, true],
   gust: ['Spellcast_Shoot', 0.55, false], chain: ['Throw', 0.55, false], counter: ['Blocking', 0.6, true],
+  overload: ['Spellcast_Shoot', 1.2, true], crescent: [SP2, 0.55, false], railgun: ['Spellcast_Shoot', 0.6, false],
 };
 const ABILITY_CLIP: Record<string, [string, number]> = {
   shockwave: ['Spellcast_Raise', 0.55], blink: ['Dodge_Forward', 0.3], slam: ['Jump_Start', 0.35], grapple: ['Throw', 0.45], uppercut: [S1D, 0.4],
@@ -52,8 +56,9 @@ const TRAIL: Record<WeaponId, { color: string; base: number } | null> = {
   greatsword: { color: PALETTE.white, base: 0.3 }, spear: { color: PALETTE.green, base: 0.82 }, scythe: { color: PALETTE.green, base: 0.6 },
   gauntlets: { color: PALETTE.green, base: 0.1 }, rapier: { color: PALETTE.white, base: 0.45 }, mace: { color: PALETTE.off, base: 0.7 },
   odachi: { color: PALETTE.white, base: 0.22 }, fans: { color: PALETTE.green, base: 0.3 }, kusarigama: { color: PALETTE.dark, base: 0.3 }, tonfa: { color: PALETTE.off, base: 0.3 },
+  raylaser: null, plasma: { color: PALETTE.green, base: 0.2 }, raillance: { color: PALETTE.white, base: 0.75 },
 };
-const WHOOSH: Record<WeaponId, number> = { fists: 0.1, dual: 0.15, katana: 0.3, staff: 0.5, axe: 0.8, hammer: 0.95, greatsword: 0.9, spear: 0.35, scythe: 0.7, gauntlets: 0.12, rapier: 0.2, mace: 0.6, odachi: 0.55, fans: 0.4, kusarigama: 0.35, tonfa: 0.2 };
+const WHOOSH: Record<WeaponId, number> = { fists: 0.1, dual: 0.15, katana: 0.3, staff: 0.5, axe: 0.8, hammer: 0.95, greatsword: 0.9, spear: 0.35, scythe: 0.7, gauntlets: 0.12, rapier: 0.2, mace: 0.6, odachi: 0.55, fans: 0.4, kusarigama: 0.35, tonfa: 0.2, raylaser: 0.05, plasma: 0.35, raillance: 0.4 };
 const total = (d: AttackDef) => d.windup + d.active + d.recovery;
 
 function attackClip(p: RenderPlayer, w: WeaponId): [string, number, boolean] {

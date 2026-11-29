@@ -13,7 +13,7 @@ const PARAMS: Record<Difficulty, Params> = {
 };
 
 // weapon value for looting: base preference + rarity
-const BASE_RANK: Record<WeaponId, number> = { fists: 0, dual: 3, axe: 3, staff: 3, katana: 4, hammer: 3, greatsword: 4, spear: 4, scythe: 3, gauntlets: 3, rapier: 3, mace: 3, odachi: 4, fans: 2, kusarigama: 3, tonfa: 3 };
+const BASE_RANK: Record<WeaponId, number> = { fists: 0, dual: 3, axe: 3, staff: 3, katana: 4, hammer: 3, greatsword: 4, spear: 4, scythe: 3, gauntlets: 3, rapier: 3, mace: 3, odachi: 4, fans: 2, kusarigama: 3, tonfa: 3, raylaser: 4, plasma: 4, raillance: 4 };
 const rankOf = (w: WeaponId, r: number) => (w === 'fists' ? 0 : BASE_RANK[w] + r * 1.5);
 
 export interface BotBrain {

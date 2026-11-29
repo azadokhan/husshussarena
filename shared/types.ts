@@ -65,7 +65,7 @@ export interface OrbSnap { id: number; x: number; y: number; z: number }
 export interface ZoneFx { kind: 'springs'; x: number; z: number; r: number }
 
 export type FxType = 'hit' | 'block' | 'elim' | 'shockwave' | 'blink' | 'slam' | 'tornado' | 'uppercut' | 'grapple' | 'pickup' | 'pad'
-  | 'parry' | 'perfect' | 'finisher' | 'smash' | 'rush' | 'breaker' | 'orb' | 'respawn' | 'event' | 'charge' | 'supply' | 'emote';
+  | 'parry' | 'perfect' | 'finisher' | 'smash' | 'rush' | 'breaker' | 'orb' | 'respawn' | 'event' | 'charge' | 'supply' | 'emote' | 'shot' | 'beam';
 
 export interface FxEvent {
   t: FxType;
@@ -76,7 +76,10 @@ export interface FxEvent {
   w?: WeaponId; // weapon involved
   k?: string; // sub-kind (smash kind, event id, ...)
   msg?: string;
+  dx?: number; dz?: number; // direction (beams)
 }
+
+export interface ShotSnap { id: number; x: number; y: number; z: number; vx: number; vz: number; k: 'bolt' | 'wave'; o: string }
 
 export interface ActiveEvent { id: string; name: string; left: number }
 
@@ -93,6 +96,7 @@ export interface Snapshot {
   events: ActiveEvent[];
   zone: { x: number; z: number; r: number; next: number; shrinkIn: number } | null;
   fx: FxEvent[];
+  pr?: ShotSnap[]; // energy projectiles in flight
   ack: number; // last processed input seq for the receiving player
 }
 

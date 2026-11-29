@@ -11,6 +11,7 @@ import { cam, startInput, stopInput } from './input';
 import { Character, NameTag } from './Character';
 import { World } from './World';
 import { Effects } from './Effects';
+import { EnergyFx } from './Energy';
 import { fxState } from './fxState';
 import { Q, settings, type Quality } from './settings';
 import { raycast } from '../../../server/physics';
@@ -254,6 +255,7 @@ export function Game({ mode }: { mode: ModeId }) {
       <World map={map} />
       <Players />
       <Effects />
+      <EnergyFx map={map} />
       <Post quality={quality} />
     </Canvas>
   );

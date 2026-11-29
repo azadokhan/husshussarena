@@ -63,6 +63,9 @@ export default function App() {
       setConnected(true);
       socket.emit('hello', { token: localStorage.getItem('hha_token') ?? undefined, name: localStorage.getItem('hha_name') ?? undefined }, (p: Profile) => {
         setProfile(p); localStorage.setItem('hha_token', p.token); localStorage.setItem('hha_name', p.name);
+        // invite link: ?party=CODE drops you straight into a friend's party
+        const inv = new URLSearchParams(location.search).get('party');
+        if (inv && !isOffline()) { socket.emit('party:join', inv.toUpperCase().slice(0, 8)); history.replaceState(null, '', location.pathname); }
       });
       socket.emit('shop:list', (items: ShopItem[]) => setShop(items));
     };
@@ -186,7 +189,8 @@ export default function App() {
               <div className="eyebrow">Party</div>
               {party ? (
                 <>
-                  <p>Invite code <b className="code">{party.code}</b> — share it with friends.</p>
+                  <p>Invite code <b className="code">{party.code}</b></p>
+                  <button className="btn small" onClick={() => { const link = `${location.origin}/?party=${party.code}`; navigator.clipboard?.writeText(link).then(() => { setToast('Invite link copied: send it to a friend'); setTimeout(() => setToast(''), 2600); }).catch(() => { setToast(link); setTimeout(() => setToast(''), 6000); }); }}>Copy invite link</button>
                   {party.members.map((m) => <div key={m.id} className="member">{m.name}{m.id === party.leader && <em>leader</em>}</div>)}
                   <button className="btn ghost small" onClick={() => socket.emit('party:leave')}>Leave party</button>
                 </>

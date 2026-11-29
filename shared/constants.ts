@@ -15,7 +15,8 @@ export const COLORS = {
 
 export type WeaponId =
   | 'fists' | 'katana' | 'dual' | 'hammer' | 'staff' | 'axe'
-  | 'greatsword' | 'spear' | 'scythe' | 'gauntlets' | 'rapier' | 'mace' | 'odachi' | 'fans' | 'kusarigama' | 'tonfa';
+  | 'greatsword' | 'spear' | 'scythe' | 'gauntlets' | 'rapier' | 'mace' | 'odachi' | 'fans' | 'kusarigama' | 'tonfa'
+  | 'raylaser' | 'plasma' | 'raillance';
 
 export interface AttackDef {
   windup: number; // seconds before hitbox is active
@@ -29,7 +30,7 @@ export interface AttackDef {
 }
 
 /** Charged "Huss-Smash": every weapon's hold-heavy special. */
-export type SmashKind = 'burst' | 'iaido' | 'cyclone' | 'quake' | 'nova' | 'cleave' | 'pierce' | 'vortex' | 'rising' | 'flurry' | 'gust' | 'chain' | 'counter';
+export type SmashKind = 'burst' | 'iaido' | 'cyclone' | 'quake' | 'nova' | 'cleave' | 'pierce' | 'vortex' | 'rising' | 'flurry' | 'gust' | 'chain' | 'counter' | 'overload' | 'crescent' | 'railgun';
 export interface SmashDef { kind: SmashKind; name: string; desc: string; range: number; damage: number; knockback: number; lift: number; hits?: number; dash?: number }
 
 export type WeaponClass = 'Fast' | 'Balanced' | 'Heavy' | 'Reach' | 'Technical';
@@ -51,6 +52,8 @@ export interface WeaponDef {
   stunMul?: number; // hit-stun multiplier
   blockMul?: number; // damage taken while blocking (lower is better)
   stats: { speed: number; power: number; reach: number; control: number }; // 1-5, for the Armory
+  /** Energy weapons: what light/air and heavy attacks fire (bolt = projectile, wave = piercing crescent, beam/rail = instant line). */
+  shot?: { light?: 'bolt'; heavy?: 'beam' | 'wave' | 'rail' };
 }
 
 const a = (windup: number, active: number, recovery: number, range: number, arcDeg: number, damage: number, knockback: number, lift = 1): AttackDef => ({
@@ -188,6 +191,33 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     smash: sm('counter', 'Iron Wall', 'Brace for 0.6 s; any hit is reflected with a crushing counter.', 2.6, 34, 16, 7),
     blockMul: 0.08,
     stats: { speed: 4, power: 3, reach: 1, control: 4 },
+  },
+  raylaser: {
+    id: 'raylaser', name: 'Ray Laser', cls: 'Reach', grip: '1h', color: '#A8E66A', moveMul: 1.02, comboWindow: 0.45,
+    desc: 'Fires fast laser bolts; heavy charges a piercing beam. Parry a bolt to send it back.', strengths: 'Long range, pokes', weakness: 'Bolts can be parried back',
+    light: [a(0.1, 0.05, 0.16, 13, 10, 6, 3), a(0.1, 0.05, 0.16, 13, 10, 6, 3), a(0.12, 0.05, 0.3, 13, 10, 8, 5, 2)],
+    heavy: a(0.38, 0.05, 0.45, 30, 6, 18, 9, 3), air: a(0.08, 0.05, 0.2, 13, 10, 6, 3, -2),
+    smash: sm('overload', 'Overload Beam', 'A 1-second beam that sweeps with your aim and shreds everything it touches.', 26, 6, 4, 2, { hits: 8 }),
+    blockMul: 0.5, shot: { light: 'bolt', heavy: 'beam' },
+    stats: { speed: 3, power: 2, reach: 5, control: 3 },
+  },
+  plasma: {
+    id: 'plasma', name: 'Plasma Blade', cls: 'Fast', grip: '1h', color: '#A8E66A', moveMul: 1.06, comboWindow: 0.5,
+    desc: 'A blade of pure light. Heavy swings throw a crescent wave that cuts through everyone.', strengths: 'Fast combos, ranged heavy', weakness: 'Light hits are weaker',
+    light: [a(0.06, 0.08, 0.12, 2.5, 75, 8, 3), a(0.06, 0.08, 0.12, 2.5, 75, 8, 3), a(0.07, 0.08, 0.14, 2.5, 85, 8, 4), a(0.11, 0.1, 0.34, 2.9, 95, 13, 8, 3)],
+    heavy: a(0.26, 0.12, 0.42, 2.8, 60, 16, 8, 3), air: a(0.07, 0.12, 0.2, 2.5, 90, 10, 5, -7),
+    smash: sm('crescent', 'Crescent Storm', 'Three plasma waves in a fan, piercing every fighter they touch.', 18, 22, 10, 4),
+    shot: { heavy: 'wave' },
+    stats: { speed: 5, power: 2, reach: 3, control: 4 },
+  },
+  raillance: {
+    id: 'raillance', name: 'Rail Lance', cls: 'Reach', grip: '2h', color: '#F3F6F2', moveMul: 0.98, comboWindow: 0.5,
+    desc: 'A long lance with a railgun core. Pokes up close; heavy fires a rail shot across the map.', strengths: 'Snipes, huge knockback', weakness: 'Slow heavy, easy to dodge',
+    light: [a(0.1, 0.1, 0.18, 3.4, 25, 9, 4), a(0.1, 0.1, 0.18, 3.4, 25, 9, 4), a(0.14, 0.12, 0.34, 3.8, 30, 13, 9, 2)],
+    heavy: a(0.55, 0.05, 0.5, 34, 4, 24, 15, 5), air: a(0.1, 0.12, 0.24, 3.2, 40, 10, 4, -6),
+    smash: sm('railgun', 'Railgun', 'Charge, then a 45 m rail shot pierces every fighter in line.', 45, 40, 20, 7),
+    shot: { heavy: 'rail' },
+    stats: { speed: 2, power: 5, reach: 5, control: 2 },
   },
 };
 

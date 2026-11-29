@@ -144,6 +144,14 @@ export const sfx = {
     if (kind === 'cyclone' || kind === 'vortex' || kind === 'gust') noise('bandpass', 300, 2000, 0.8, v * 0.6, 2);
     if (kind === 'nova' || kind === 'rising' || kind === 'burst') { tone('square', 300, 1200, 0.3, v * 0.08); tone('sine', 600, 1600, 0.35, v * 0.2); }
   },
+  laser(kind: 'bolt' | 'wave' | 'beam' | 'rail' | 'overload', pos?: P) {
+    const v = vol(pos);
+    if (kind === 'bolt') { tone('square', 1800, 380, 0.11, v * 0.06); tone('sine', 1200, 300, 0.12, v * 0.08); }
+    else if (kind === 'wave') { tone('sawtooth', 300, 900, 0.18, v * 0.05); noise('bandpass', 1800, 600, 0.22, v * 0.15, 2); }
+    else if (kind === 'beam') { tone('sawtooth', 220, 180, 0.32, v * 0.07); tone('sine', 1400, 900, 0.3, v * 0.08); noise('highpass', 6000, 3000, 0.25, v * 0.08); }
+    else if (kind === 'overload') { tone('sawtooth', 160, 150, 0.12, v * 0.035); }
+    else { tone('sine', 90, 40, 0.5, v * 0.35); noise('bandpass', 5000, 800, 0.4, v * 0.25, 1.5); tone('sawtooth', 2400, 600, 0.35, v * 0.05); }
+  },
   rush(pos?: P) { const v = vol(pos) * 0.3; noise('bandpass', 600, 3500, 0.18, v, 1.2); },
   breaker(pos?: P) { const v = Math.max(0.3, vol(pos)) * 0.4; tone('sine', 300, 1200, 0.3, v * 0.4); noise('bandpass', 2000, 500, 0.4, v * 0.6, 1); },
   orb() { tone('sine', 520, 1040, 0.25, 0.12); tone('sine', 780, 1560, 0.25, 0.08, 0.05); },

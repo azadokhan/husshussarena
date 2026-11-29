@@ -93,6 +93,8 @@ export class Match {
   map: MapDef;
   fighters = new Map<string, Fighter>();
   weapons: WeaponEnt[] = [];
+  shots: { id: number; owner: string; x: number; y: number; z: number; vx: number; vz: number; life: number; dmg: number; kb: number; lift: number; r: number; pierce: boolean; hit: Set<string>; k: 'bolt' | 'wave'; bounced?: boolean }[] = [];
+  shotSeq = 0;
   orbs: OrbSnap[] = [];
   orbSeq = 0;
   areas: ZoneFx[] = [];
@@ -227,6 +229,7 @@ export class Match {
       if (f.bot && live && f.brain && (this.mode !== 'dojo' || (f.role === 'master' && this.masterMode === 'spar'))) botThink(f, this, dt);
       this.stepFighter(f, dt, live);
     }
+    if (this.shots.length) this.stepShots(dt);
     // broadcast at TICK_RATE while simulating at SIM_RATE
     if (++this.tickN % Math.round(SIM_RATE / TICK_RATE) === 0) { this.broadcast(); this.fx = []; }
   }
@@ -451,8 +454,8 @@ export class Match {
   /** Huss-Smash: the weapon's charged special. power 0..1 scales damage. */
   private startSmash(f: Fighter, power: number) {
     const sm = WEAPONS[f.weapon].smash;
-    const active = sm.kind === 'iaido' ? 0.18 : sm.kind === 'pierce' ? 0.28 : sm.kind === 'cyclone' ? (sm.hits ?? 3) * 0.13 : sm.kind === 'flurry' ? (sm.hits ?? 6) * 0.07 : sm.kind === 'vortex' ? 0.42 : sm.kind === 'counter' ? 0.05 : 0.12;
-    const def: AttackDef = { windup: sm.kind === 'counter' ? 0.02 : 0.1, active, recovery: 0.42, range: sm.range, arc: Math.PI, damage: sm.damage, knockback: sm.knockback, lift: sm.lift };
+    const active = sm.kind === 'overload' ? 1.0 : sm.kind === 'iaido' ? 0.18 : sm.kind === 'pierce' ? 0.28 : sm.kind === 'cyclone' ? (sm.hits ?? 3) * 0.13 : sm.kind === 'flurry' ? (sm.hits ?? 6) * 0.07 : sm.kind === 'vortex' ? 0.42 : sm.kind === 'counter' ? 0.05 : 0.12;
+    const def: AttackDef = { windup: sm.kind === 'counter' ? 0.02 : sm.kind === 'railgun' ? 0.3 : sm.kind === 'overload' ? 0.22 : 0.1, active, recovery: 0.42, range: sm.range, arc: Math.PI, damage: sm.damage, knockback: sm.knockback, lift: sm.lift };
     f.yaw = f.input.yaw;
     f.attack = { def, key: 'smash', t: 0, hit: new Set(), kind: 'smash', idx: 0, smash: sm, power, hits: 0 };
     f.anim = `smash_${sm.kind}`; f.animT = 0;
@@ -470,8 +473,12 @@ export class Match {
     const d = a.def;
     const fxv = -Math.sin(f.yaw), fzv = -Math.cos(f.yaw);
     if (a.kind === 'rush' && a.t < d.windup + d.active) { f.vx = fxv * 20; f.vz = fzv * 20; }
+    const shot = WEAPONS[f.weapon].shot;
+    const firing = shot && a.kind !== 'smash' && a.kind !== 'rush' && a.kind !== 'ability' ? (a.kind === 'heavy' ? shot.heavy : shot.light) : undefined;
+    if (firing && a.t >= d.windup && !a.fired) { a.fired = true; this.fireShot(f, firing, d); }
+    const pureRanged = firing === 'bolt' || firing === 'beam' || firing === 'rail';
     if (a.kind === 'smash' && a.smash) this.stepSmash(f, a, dt, fxv, fzv);
-    else if (a.t >= d.windup && a.t <= d.windup + d.active) {
+    else if (!pureRanged && a.t >= d.windup && a.t <= d.windup + d.active) {
       if (a.kind === 'ability' && a.key === 'tornado') {
         a.tick = (a.tick ?? 0) - dt;
         if (a.tick <= 0) { a.hit.clear(); a.tick = 0.2; }
@@ -491,6 +498,27 @@ export class Match {
     const inActive = a.t >= d.windup && a.t <= d.windup + d.active;
     const dmg = sm.damage * sc, kb = sm.knockback * sc;
     switch (sm.kind) {
+      case 'overload': {
+        if (inActive) {
+          f.yaw = lerpAngle(f.yaw, f.input.yaw, Math.min(1, dt * 6)); // the beam follows your aim
+          f.vx *= 0.8; f.vz *= 0.8;
+          a.tick = (a.tick ?? 0) - dt;
+          if (a.tick <= 0) { a.tick = d.active / (sm.hits ?? 8); this.beam(f, sm.range, dmg, kb, sm.lift, 0.75, 'overload', 'smash'); }
+        }
+        break;
+      }
+      case 'crescent': {
+        if (a.t >= d.windup && !a.fired) {
+          a.fired = true;
+          for (const off of [-0.32, 0, 0.32]) this.spawnShot(f, 'wave', f.yaw + off, 30, 0.6, dmg, kb, sm.lift, 1.3, true);
+          this.fx.push({ t: 'shot', x: f.x, y: f.y + 1.1, z: f.z, a: f.id, w: f.weapon, k: 'crescent' });
+        }
+        break;
+      }
+      case 'railgun': {
+        if (a.t >= d.windup && !a.fired) { a.fired = true; this.beam(f, sm.range, dmg, kb, sm.lift, 0.9, 'railgun', 'smash'); f.vx += fx * -9; f.vz += fz * -9; }
+        break;
+      }
       case 'iaido': case 'pierce': {
         if (inActive) {
           const v = (sm.dash ?? 7) / d.active;
@@ -542,6 +570,87 @@ export class Match {
         }
       }
     }
+  }
+
+  /** Energy weapons: fire what a light/air/heavy attack shoots. */
+  private fireShot(f: Fighter, kind: 'bolt' | 'beam' | 'wave' | 'rail', d: AttackDef) {
+    if (kind === 'bolt') { this.spawnShot(f, 'bolt', f.yaw, 55, 0.42, d.damage, d.knockback, d.lift, 0.35, false); this.fx.push({ t: 'shot', x: f.x, y: f.y + 1.1, z: f.z, a: f.id, w: f.weapon, k: 'bolt' }); }
+    else if (kind === 'wave') { this.spawnShot(f, 'wave', f.yaw, 26, 0.55, d.damage, d.knockback, d.lift, 1.1, true); this.fx.push({ t: 'shot', x: f.x, y: f.y + 1.1, z: f.z, a: f.id, w: f.weapon, k: 'wave' }); }
+    else this.beam(f, d.range, d.damage, d.knockback, d.lift, kind === 'rail' ? 0.6 : 0.5, kind === 'rail' ? 'rail' : 'ray', 'heavy');
+  }
+
+  private spawnShot(f: Fighter, k: 'bolt' | 'wave', yaw: number, speed: number, life: number, dmg: number, kb: number, lift: number, r: number, pierce: boolean) {
+    const dx = -Math.sin(yaw), dz = -Math.cos(yaw);
+    this.shots.push({ id: ++this.shotSeq, owner: f.id, x: f.x + dx * 0.8, y: f.y + 1.15, z: f.z + dz * 0.8, vx: dx * speed, vz: dz * speed, life, dmg: dmg * RARITIES[f.rarity].mul, kb, lift, r, pierce, hit: new Set([f.id]), k });
+  }
+
+  /** A guard raised right before impact (parry window) reflects energy back. */
+  private parries(t: Fighter, dirX: number, dirZ: number) {
+    if (t.state !== 'block') return false;
+    const facing = -Math.sin(t.yaw) * -dirX + -Math.cos(t.yaw) * -dirZ;
+    return facing > 0.2 && this.time - t.blockStart <= PARRY_WINDOW + 0.06;
+  }
+
+  private stepShots(dt: number) {
+    for (const p of this.shots) {
+      p.life -= dt;
+      if (p.life <= 0) continue;
+      const sp = Math.hypot(p.vx, p.vz) || 1, step = sp * dt;
+      const wall = raycast(this.map, p.x, p.y, p.z, p.vx / sp, 0, p.vz / sp, step);
+      if (wall !== null) { p.life = 0; this.fx.push({ t: 'shot', x: p.x + (p.vx / sp) * wall, y: p.y, z: p.z + (p.vz / sp) * wall, k: 'impact' }); continue; }
+      p.x += p.vx * dt; p.z += p.vz * dt;
+      for (const t of this.fighters.values()) {
+        if (!t.alive || p.hit.has(t.id)) continue;
+        if (Math.hypot(t.x - p.x, t.z - p.z) > MOVE.radius + p.r || p.y < t.y - 0.3 || p.y > t.y + 2.2) continue;
+        p.hit.add(t.id);
+        const dirX = p.vx / sp, dirZ = p.vz / sp;
+        if (t.invulnT > 0 && t.dashT > 0) { t.dashCd = 0; t.counterT = Math.max(t.counterT, 1.0); t.stats.perfects++; this.fx.push({ t: 'perfect', x: t.x, y: t.y + 1.1, z: t.z, a: t.id }); continue; }
+        if (this.parries(t, dirX, dirZ) && !p.bounced) {
+          // DEFLECT: the shot flies back at whoever fired it
+          const o = this.fighters.get(p.owner);
+          let bx = -dirX, bz = -dirZ;
+          if (o && o.alive) { const ox = o.x - t.x, oz = o.z - t.z, ol = Math.hypot(ox, oz) || 1; bx = ox / ol; bz = oz / ol; }
+          p.vx = bx * sp * 1.15; p.vz = bz * sp * 1.15; p.owner = t.id; p.bounced = true; p.life = Math.max(p.life, 0.6); p.hit = new Set([t.id]); p.dmg *= 1.3;
+          t.counterT = Math.max(t.counterT, 1.0); t.stats.parries++;
+          this.fx.push({ t: 'parry', x: t.x, y: t.y + 1.1, z: t.z, a: t.id, v: o?.id, k: 'deflect' });
+          break;
+        }
+        const att = this.fighters.get(p.owner);
+        if (att) this.applyHit(att, t, p.dmg, p.kb, p.lift, dirX, dirZ, p.k === 'wave' ? 'heavy' : 'shot');
+        if (!p.pierce) { p.life = 0; break; }
+      }
+    }
+    this.shots = this.shots.filter((p) => p.life > 0);
+  }
+
+  /** Instant energy line (ray beam, rail shot, overload tick). Pierces; a parry reflects it at the shooter. */
+  private beam(f: Fighter, len: number, dmg: number, kb: number, lift: number, width: number, kind: string, tag: string, bounce = false) {
+    const fx = -Math.sin(f.yaw), fz = -Math.cos(f.yaw), oy = f.y + 1.15;
+    const wall = raycast(this.map, f.x, oy, f.z, fx, 0, fz, len);
+    let L = wall ?? len;
+    const hits: { t: Fighter; along: number }[] = [];
+    for (const t of this.fighters.values()) {
+      if (t === f || !t.alive) continue;
+      const dx = t.x - f.x, dz = t.z - f.z, along = dx * fx + dz * fz;
+      if (along < 0 || along > L + MOVE.radius) continue;
+      if (Math.abs(dx * fz - dz * fx) > width + MOVE.radius || Math.abs(t.y + 1 - oy) > 1.5) continue;
+      hits.push({ t, along });
+    }
+    hits.sort((a, b) => a.along - b.along);
+    for (const { t, along } of hits) {
+      if (t.invulnT > 0 && t.dashT > 0) { t.dashCd = 0; t.counterT = Math.max(t.counterT, 1.0); t.stats.perfects++; this.fx.push({ t: 'perfect', x: t.x, y: t.y + 1.1, z: t.z, a: t.id }); continue; }
+      if (!bounce && this.parries(t, fx, fz)) {
+        L = along;
+        t.counterT = Math.max(t.counterT, 1.0); t.stats.parries++;
+        this.fx.push({ t: 'parry', x: t.x, y: t.y + 1.1, z: t.z, a: t.id, v: f.id, k: 'deflect' });
+        const yaw = t.yaw; t.yaw = Math.atan2(-(f.x - t.x), -(f.z - t.z));
+        this.beam(t, len, dmg * 1.2, kb, lift, width, kind, tag, true);
+        t.yaw = yaw;
+        break;
+      }
+      this.applyHit(f, t, dmg, kb, lift, fx, fz, tag);
+    }
+    this.fx.push({ t: 'beam', x: f.x + fx * 0.7, y: oy, z: f.z + fz * 0.7, a: f.id, w: f.weapon, d: r2(L), k: kind, dx: r2(fx), dz: r2(fz) });
   }
 
   /** Area hit around a fighter. aoe = cannot be blocked or parried (dodge or jump it). */
@@ -1044,6 +1153,7 @@ export class Match {
       t: r2(this.time), phase: this.phase, stage: this.stage, timer: Math.max(0, Math.ceil(this.timer)), alive: this.remaining(), players,
       weapons: this.weapons.map(({ id, w, x, y, z, r, fall }) => ({ id, w, x: r2(x), y: r2(y), z: r2(z), r, fall })),
       orbs: this.orbs, areas: this.areas, events,
+      pr: this.shots.length ? this.shots.map((p) => ({ id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), vx: r2(p.vx), vz: r2(p.vz), k: p.k, o: p.owner })) : undefined,
       zone: this.zone ? { x: r2(this.zone.x), z: r2(this.zone.z), r: r2(this.zone.r), next: this.zone.to, shrinkIn: Math.ceil(this.zoneShrinkIn()) } : null,
       fx: this.fx,
     };

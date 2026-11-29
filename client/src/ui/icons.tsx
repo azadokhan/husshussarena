@@ -20,6 +20,9 @@ export const WeaponIcon = ({ w }: { w: WeaponId }) => {
     case 'fans': return S(<><path d="M12 20L4 9a10 10 0 0116 0z" /><path d="M12 20V9M12 20L8 10M12 20l4-10" /></>);
     case 'kusarigama': return S(<><path d="M7 4c4-1 7 2 6 6" /><path d="M13 10l-5 5" /><circle cx="15" cy="17" r="1" /><circle cx="18" cy="19" r="1" /><circle cx="21" cy="21" r="1" /></>);
     case 'tonfa': return S(<><path d="M5 19L17 7" /><path d="M10 10l-3-3" /><path d="M14 18L20 12" /></>);
+    case 'raylaser': return S(<><path d="M4 16l5-5" /><rect x="8" y="6" width="9" height="5" rx="2" transform="rotate(-45 12.5 8.5)" /><path d="M17 3l1 2 2 1-2 1-1 2-1-2-2-1 2-1z" /></>);
+    case 'plasma': return S(<><path d="M5 19l3-3" /><path d="M8 16L19 5" strokeWidth={3} /><path d="M6 14l4 4" /></>);
+    case 'raillance': return S(<><path d="M4 20L18 6" /><path d="M15 4l5 5" /><path d="M18 6l3-3" /><path d="M9 13l2 2M12 10l2 2" /></>);
     default: return S(<><path d="M7 11V7a2 2 0 014 0v4" /><path d="M11 10V6a2 2 0 014 0v5" /><path d="M15 10a2 2 0 014 0v4a6 6 0 01-6 6h-1a6 6 0 01-5-3l-2-4a2 2 0 013-2l1 1" /></>);
   }
 };
