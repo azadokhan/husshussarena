@@ -7,15 +7,14 @@ A browser third-person multiplayer melee arena brawler. React, Vite, Three.js (R
 npm install
 npm run dev:server   # :3001, server-authoritative 30 Hz simulation
 npm run dev:client   # :5173, proxies /socket.io to the server
+# npm run build:server → client for the Node server; npm run build → standalone bots-only site
 ```
 Open several tabs to see real multiplayer: everyone who queues for the same mode within 8 seconds joins one match, and AI bots fill the empty slots.
 Headless test client: `npx tsx scripts/sim-client.ts royale 60`
 
-## Deploy to Cloudflare Pages (single-player vs bots)
-Workers & Pages → Create → Pages → Connect to Git → this repo, then:
-- Build command: `npm run build:standalone`
-- Build output directory: `standalone`
-- Environment variable: `NODE_VERSION` = `22`
+## Deploy to Cloudflare (single-player vs bots)
+Workers & Pages → Create → connect this repo. Defaults work: build command `npm run build`, deploy command `npx wrangler deploy`.
+`npm run build` produces the standalone site in `standalone/`, and `wrangler.jsonc` deploys that folder as a static-assets Worker.
 
 This build runs the authoritative match simulation in the browser against AI bots (no server needed). Online multiplayer needs the Node server below.
 

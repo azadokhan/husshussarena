@@ -6,7 +6,7 @@ services:
     name: husss-huss-arena
     runtime: node
     plan: free
-    buildCommand: npm ci --include=dev && npm run build
+    buildCommand: npm ci --include=dev && npm run build:server
     startCommand: npm start
     healthCheckPath: /health
     envVars:

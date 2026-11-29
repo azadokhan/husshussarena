@@ -1,0 +1,9 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Static site: the standalone (in-browser, bots-only) build produced by `npm run build`.
+  "name": "husshussarena",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./standalone"
+  }
+}

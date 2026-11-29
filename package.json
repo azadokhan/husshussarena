@@ -6,10 +6,11 @@
   "scripts": {
     "dev:server": "tsx watch server/index.ts",
     "dev:client": "vite --config client/vite.config.ts",
-    "build": "vite build --config client/vite.config.ts",
-    "build:standalone": "VITE_OFFLINE=1 vite build --config client/vite.config.ts --outDir ../standalone",
+    "build": "VITE_OFFLINE=1 vite build --config client/vite.config.ts --outDir ../standalone",
     "start": "tsx server/index.ts",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "build:server": "vite build --config client/vite.config.ts",
+    "build:standalone": "npm run build"
   },
   "engines": {
     "node": ">=20"
