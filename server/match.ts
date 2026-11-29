@@ -1,0 +1,888 @@
+import type { Server } from 'socket.io';
+import { ABILITIES, BLOCK_DAMAGE_MUL, BLOCK_KNOCK_MUL, MAX_HP, MODES, MOVE, PARRY_WINDOW, RARITIES, ROYALE_TIME, SIM_RATE, SMASH_FULL, SMASH_MIN, TICK_RATE, WEAPONS, WEAPON_LIST, type AbilityId, type AttackDef, type ModeId, type SmashDef, type WeaponId } from '../shared/constants';
+import { emptyStats, masteryLevel, masteryVariant } from '../shared/progression';
+import { MAPS, type MapDef } from '../shared/maps';
+import type { ActiveEvent, Cosmetics, FxEvent, InputFrame, MatchResult, MatchStats, OrbSnap, PState, PlayerSnap, Snapshot, WeaponSnap, ZoneFx } from '../shared/types';
+import { integrate, insideSolid, raycast, type Body } from './physics';
+import { botThink, newBrain, type BotBrain, type Difficulty } from './bots';
+
+export interface Fighter extends Body {
+  id: string;
+  name: string;
+  bot: boolean;
+  socketId: string | null;
+  profileId: string | null;
+  connected: boolean;
+  yaw: number; // facing
+  hp: number;
+  weapon: WeaponId;
+  state: PState;
+  alive: boolean;
+  jumps: number;
+  airT: number; jumpBuf: number; jumpCut: boolean; jumped: boolean; momentumT: number;
+  dashT: number; dashCd: number; dashX: number; dashZ: number;
+  slideT: number;
+  stunT: number;
+  invulnT: number;
+  attack: null | { def: AttackDef; key: string; t: number; hit: Set<string>; kind: 'light' | 'heavy' | 'air' | 'ability' | 'rush' | 'smash'; idx: number; tick?: number; smash?: SmashDef; power?: number; hits?: number; fired?: boolean; carry?: string };
+  rarity: number; mv: number; title?: string; rank?: number; mastery: Partial<Record<WeaponId, number>>;
+  charging: boolean; charge: number; chargeFull: boolean; blockPrev: boolean; blockStart: number; counterT: number; braceT: number;
+  comboOnMe: number; comboOnMeT: number; myCombo: number; myComboT: number;
+  lives: number; respawnT: number; lastDmgT: number; stats: MatchStats;
+  comboIdx: number; comboT: number;
+  queued: null | { kind: 'light' | 'heavy'; t: number };
+  abilities: [AbilityId, AbilityId];
+  cd: [number, number];
+  slamming: boolean;
+  kills: number;
+  placement: number;
+  lastHitBy: string | null; lastHitT: number;
+  input: InputFrame;
+  ack: number;
+  cos: Cosmetics;
+  brain: BotBrain | null;
+  anim: string; animT: number;
+}
+
+const emptyInput = (): InputFrame => ({ hh: false, jh: false, seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, sprint: false, block: false, jump: false, dash: false, slide: false, light: false, heavy: false, ab1: false, ab2: false, interact: false });
+
+export interface HumanEntry { socketId: string; profileId: string; name: string; cos: Cosmetics; abilities: [AbilityId, AbilityId]; mastery?: Partial<Record<WeaponId, number>>; title?: string; rank?: number }
+
+const BOT_NAMES = ['Kaze', 'Mirai', 'Ren', 'Sora', 'Hikari', 'Daichi', 'Yuki', 'Akira', 'Nao', 'Haru', 'Kai', 'Rin', 'Tora', 'Emi', 'Jun', 'Sei'];
+// bots wear brand-palette outfits only
+const PALETTE = ['#A8E66A', '#F3F6F2', '#202720', '#A8E66A', '#F3F6F2', '#202720', '#A8E66A', '#F3F6F2'];
+const ABIL_IDS = Object.keys(ABILITIES) as AbilityId[];
+const ZONE_RADII = [135, 105, 78, 54, 34, 18, 6];
+const ZONE_WAIT = [75, 55, 50, 45, 40, 35];
+const ZONE_SHRINK = [35, 30, 28, 25, 22, 20];
+const rollRarity = (bonus = 0) => { const r = Math.random() - bonus; return r < 0.04 ? 3 : r < 0.17 ? 2 : r < 0.45 ? 1 : 0; };
+type WeaponEnt = WeaponSnap & { vy?: number; sup?: boolean };
+interface ScheduledEvent { at: number; id: string; name: string; dur: number; stage?: string }
+const ROYALE_EVENTS: ScheduledEvent[] = [
+  { at: 0, id: 'stage', name: 'Gear Up', dur: 0, stage: 'Gear Up' },
+  { at: 100, id: 'supply', name: 'Supply Drop', dur: 0 },
+  { at: 150, id: 'frenzy', name: 'Huss Frenzy', dur: 30 },
+  { at: 210, id: 'stage', name: 'Skirmish', dur: 0, stage: 'Skirmish' },
+  { at: 215, id: 'springs', name: 'Healing Springs', dur: 35 },
+  { at: 290, id: 'supply', name: 'Supply Drop', dur: 0 },
+  { at: 350, id: 'lowgrav', name: 'Low Gravity', dur: 25 },
+  { at: 420, id: 'stage', name: 'Storm Surge', dur: 0, stage: 'Storm Surge' },
+  { at: 425, id: 'frenzy', name: 'Huss Frenzy', dur: 30 },
+  { at: 480, id: 'supply', name: 'Legendary Drop', dur: 0 },
+  { at: 560, id: 'lowgrav', name: 'Low Gravity', dur: 25 },
+  { at: 640, id: 'springs', name: 'Healing Springs', dur: 30 },
+];
+const KO_EVENTS: ScheduledEvent[] = [
+  { at: 0, id: 'stage', name: 'Brawl', dur: 0, stage: 'Brawl' },
+  { at: 50, id: 'lowgrav', name: 'Low Gravity', dur: 20 },
+  { at: 95, id: 'frenzy', name: 'Huss Frenzy', dur: 25 },
+  { at: 150, id: 'lowgrav', name: 'Low Gravity', dur: 20 },
+];
+const SECOND_WIND_UNTIL = 240;
+
+let matchCounter = 0;
+
+export class Match {
+  id = `m${++matchCounter}`;
+  map: MapDef;
+  fighters = new Map<string, Fighter>();
+  weapons: WeaponEnt[] = [];
+  orbs: OrbSnap[] = [];
+  orbSeq = 0;
+  areas: ZoneFx[] = [];
+  active: { id: string; name: string; until: number }[] = [];
+  schedule: ScheduledEvent[] = [];
+  stage = 'Gear Up';
+  liveTime = 0;
+  lastStand = false;
+  weaponSeq = 0;
+  fx: FxEvent[] = [];
+  phase: 'countdown' | 'live' | 'ended' = 'countdown';
+  timer = 5;
+  time = 0;
+  tickN = 0;
+  placeCounter: number;
+  zone: { x: number; z: number; r: number; from: number; to: number; stage: number; t: number } | null = null;
+  interval: NodeJS.Timeout | null = null;
+  onEnd: (m: Match, results: Map<string, MatchResult>) => void;
+
+  constructor(public io: Server, public mode: ModeId, humans: HumanEntry[], totalSlots: number, public difficulty: Difficulty, onEnd: (m: Match, r: Map<string, MatchResult>) => void) {
+    this.onEnd = onEnd;
+    this.map = MAPS[MODES[mode].map];
+    const spawns = [...this.map.spawns].sort(() => Math.random() - 0.5);
+    let si = 0;
+    for (const h of humans) { const f = this.addFighter(h.socketId, h.name, false, h.cos, h.abilities, spawns[si++ % spawns.length], h.profileId); f.mastery = h.mastery ?? {}; f.title = h.title; f.rank = h.rank; }
+    let bi = 0;
+    while (this.fighters.size < totalSlots) {
+      const cos: Cosmetics = { character: bi % 5, hair: (bi * 3) % 5, primary: PALETTE[bi % PALETTE.length], accent: PALETTE[(bi + 3) % PALETTE.length] };
+      const abil: [AbilityId, AbilityId] = [ABIL_IDS[bi % 6], ABIL_IDS[(bi + 2) % 6]];
+      this.addFighter(null, `${BOT_NAMES[bi % BOT_NAMES.length]}`, true, cos, abil, spawns[si++ % spawns.length], null);
+      bi++;
+    }
+    this.placeCounter = this.fighters.size;
+    // weapons on the floor
+    const pool = [...WEAPON_LIST].sort(() => Math.random() - 0.5);
+    this.map.weaponSpawns.forEach(([x, y, z], i) => this.weapons.push({ id: ++this.weaponSeq, w: pool[i % pool.length], x, y, z, r: rollRarity() }));
+    if (mode === 'royale') this.zone = { x: (Math.random() - 0.5) * 50, z: (Math.random() - 0.5) * 50, r: ZONE_RADII[0], from: ZONE_RADII[0], to: ZONE_RADII[0], stage: 0, t: 0 };
+    this.schedule = (mode === 'royale' ? ROYALE_EVENTS : KO_EVENTS).map((e) => ({ ...e }));
+    this.stage = this.schedule[0].stage!;
+  }
+
+  addFighter(socketId: string | null, name: string, bot: boolean, cos: Cosmetics, abilities: [AbilityId, AbilityId], spawn: [number, number, number], profileId: string | null) {
+    const id = bot ? `bot_${this.fighters.size}` : `p_${socketId}`;
+    const f: Fighter = {
+      id, name, bot, socketId, profileId, connected: !bot,
+      x: spawn[0], y: spawn[1], z: spawn[2], vx: 0, vy: 0, vz: 0, grounded: false, onPad: false, wallNx: 0, wallNz: 0, wallT: 9,
+      yaw: Math.atan2(spawn[0], spawn[2]), hp: MAX_HP, weapon: 'fists', state: 'idle', alive: true, jumps: 1, airT: 0, jumpBuf: 0, jumpCut: false, jumped: false, momentumT: 0,
+      dashT: 0, dashCd: 0, dashX: 0, dashZ: 0, slideT: 0, stunT: 0, invulnT: 0, attack: null, comboIdx: 0, comboT: 0, queued: null,
+      abilities, cd: [0, 0], slamming: false, kills: 0, placement: 0, lastHitBy: null, lastHitT: 0,
+      input: emptyInput(), ack: 0, cos, brain: bot ? newBrain(this.difficulty) : null, anim: '', animT: 0,
+      rarity: 0, mv: 0, mastery: {}, charging: false, charge: 0, chargeFull: false, blockPrev: false, blockStart: -9, counterT: 0, braceT: 0,
+      comboOnMe: 0, comboOnMeT: -9, myCombo: 0, myComboT: -9, lives: this.mode === 'royale' ? 1 : 0, respawnT: 0, lastDmgT: -9, stats: emptyStats(),
+    };
+    f.input.yaw = f.yaw;
+    this.fighters.set(id, f);
+    return f;
+  }
+
+  start() {
+    for (const f of this.fighters.values()) if (f.socketId) this.io.sockets.sockets.get(f.socketId)?.join(this.id);
+    this.interval = setInterval(() => this.tick(1 / SIM_RATE), 1000 / SIM_RATE);
+  }
+
+  stop() { if (this.interval) clearInterval(this.interval); this.interval = null; }
+
+  humanBySocket(socketId: string) {
+    for (const f of this.fighters.values()) if (f.socketId === socketId) return f;
+    return null;
+  }
+
+  humanByProfile(profileId: string) {
+    for (const f of this.fighters.values()) if (!f.bot && f.profileId === profileId) return f;
+    return null;
+  }
+
+  /** Merge a client input frame. Edge flags are OR-ed so none are lost between ticks. */
+  applyInput(f: Fighter, inp: InputFrame) {
+    if (typeof inp !== 'object' || inp === null) return;
+    const cur = f.input;
+    const clamp = (v: unknown) => (typeof v === 'number' && isFinite(v) ? Math.max(-1, Math.min(1, v)) : 0);
+    const len = Math.hypot(clamp(inp.mx), clamp(inp.mz));
+    f.input = {
+      seq: Number(inp.seq) || 0,
+      mx: len > 1 ? clamp(inp.mx) / len : clamp(inp.mx),
+      mz: len > 1 ? clamp(inp.mz) / len : clamp(inp.mz),
+      yaw: isFinite(inp.yaw) ? inp.yaw : cur.yaw,
+      pitch: isFinite(inp.pitch) ? Math.max(-1.4, Math.min(1.4, inp.pitch)) : 0,
+      sprint: !!inp.sprint, block: !!inp.block, jh: !!inp.jh, hh: !!inp.hh,
+      jump: cur.jump || !!inp.jump, dash: cur.dash || !!inp.dash, slide: cur.slide || !!inp.slide,
+      light: cur.light || !!inp.light, heavy: cur.heavy || !!inp.heavy,
+      ab1: cur.ab1 || !!inp.ab1, ab2: cur.ab2 || !!inp.ab2, interact: cur.interact || !!inp.interact,
+    };
+  }
+
+  tick(dt: number) {
+    this.time += dt;
+    if (this.phase === 'countdown') {
+      this.timer -= dt;
+      if (this.timer <= 0) { this.phase = 'live'; this.timer = this.mode === 'royale' ? ROYALE_TIME : 300; }
+    } else if (this.phase === 'live') {
+      this.timer -= dt;
+      this.liveTime += dt;
+      this.updateZone(dt * (this.stage === 'Storm Surge' || this.lastStand ? 1.5 : 1));
+      this.runEvents(dt);
+      if (this.timer <= 0) this.finish();
+    } else {
+      this.timer -= dt;
+      if (this.timer <= 0) { this.stop(); return; }
+    }
+
+    const live = this.phase !== 'countdown';
+    for (const f of this.fighters.values()) {
+      if (!f.alive) { if (f.respawnT > 0 && (f.respawnT -= dt) <= 0) this.respawn(f); continue; }
+      if (f.bot && live) botThink(f, this, dt);
+      this.stepFighter(f, dt, live);
+    }
+    // broadcast at TICK_RATE while simulating at SIM_RATE
+    if (++this.tickN % Math.round(SIM_RATE / TICK_RATE) === 0) { this.broadcast(); this.fx = []; }
+  }
+
+  private stepFighter(f: Fighter, dt: number, live: boolean) {
+    const inp = f.input;
+    const fwdX = -Math.sin(inp.yaw), fwdZ = -Math.cos(inp.yaw);
+    const rightX = Math.cos(inp.yaw), rightZ = -Math.sin(inp.yaw);
+    let wx = fwdX * inp.mz + rightX * inp.mx;
+    let wz = fwdZ * inp.mz + rightZ * inp.mx;
+    if (!live) { wx = 0; wz = 0; }
+    const moving = Math.hypot(wx, wz) > 0.1;
+    const wdef = WEAPONS[f.weapon];
+
+    const cdRate = this.isActive('frenzy') ? 2.2 : 1;
+    f.dashCd = Math.max(0, f.dashCd - dt * (cdRate > 1 ? 1.6 : 1));
+    f.invulnT = Math.max(0, f.invulnT - dt);
+    f.comboT = Math.max(0, f.comboT - dt);
+    f.counterT = Math.max(0, f.counterT - dt);
+    f.cd[0] = Math.max(0, f.cd[0] - dt * cdRate);
+    f.cd[1] = Math.max(0, f.cd[1] - dt * cdRate);
+    f.animT += dt;
+    if (inp.block && !f.blockPrev) f.blockStart = this.time; // parry timing starts when the guard goes up
+    f.blockPrev = inp.block;
+    if (f.braceT > 0 && (f.braceT -= dt) <= 0) this.braceWhiff(f);
+
+    const canAct = live && f.stunT <= 0 && !f.attack && f.dashT <= 0 && !f.charging;
+
+    // --- actions ---
+    if (live && f.stunT <= 0) {
+      if (inp.light) f.queued = { kind: 'light', t: 0.25 };
+      if (inp.heavy) f.queued = { kind: 'heavy', t: 0.25 };
+    }
+    if (f.queued) { f.queued.t -= dt; if (f.queued.t <= 0) f.queued = null; }
+
+    // --- Huss-Smash charge: hold heavy; release early for a normal heavy ---
+    if (f.charging) {
+      f.charge += dt / RARITIES[f.rarity].charge;
+      if (!f.chargeFull && f.charge >= SMASH_FULL) { f.chargeFull = true; this.fx.push({ t: 'charge', x: f.x, y: f.y, z: f.z, a: f.id, k: 'full' }); }
+      if (!inp.hh || f.charge > SMASH_FULL + 0.8) {
+        f.charging = false;
+        if (f.charge < SMASH_MIN) this.startAttack(f, 'heavy');
+        else this.startSmash(f, Math.min(1, (f.charge - SMASH_MIN) / (SMASH_FULL - SMASH_MIN)));
+      }
+    }
+
+    if (canAct && inp.interact) this.tryPickup(f);
+    if (canAct && inp.ab1 && f.cd[0] <= 0) this.useAbility(f, 0, wx, wz);
+    else if (canAct && inp.ab2 && f.cd[1] <= 0) this.useAbility(f, 1, wx, wz);
+    else if (live && f.stunT <= 0 && inp.dash && f.dashCd <= 0 && (!f.attack || f.attack.t > f.attack.def.windup + f.attack.def.active)) {
+      // dash / air dodge (cancels attack recovery and smash charge)
+      f.attack = null; f.charging = false;
+      const dx = moving ? wx : fwdX, dz = moving ? wz : fwdZ;
+      const l = Math.hypot(dx, dz) || 1;
+      f.dashX = dx / l; f.dashZ = dz / l; f.dashT = MOVE.dashTime; f.dashCd = MOVE.dashCooldown; f.invulnT = 0.14;
+      if (!f.grounded) f.vy = Math.max(f.vy, 2);
+      f.anim = 'dash'; f.animT = 0;
+    } else if (canAct && f.queued) {
+      const sp = Math.hypot(f.vx, f.vz);
+      if (f.queued.kind === 'light' && f.grounded && (sp > 9.2 || f.momentumT > 0)) this.startRush(f);
+      else if (f.queued.kind === 'heavy' && inp.hh) { f.charging = true; f.charge = 0; f.chargeFull = false; this.fx.push({ t: 'charge', x: f.x, y: f.y, z: f.z, a: f.id, w: f.weapon }); }
+      else this.startAttack(f, f.queued.kind);
+      f.queued = null;
+    } else if (canAct && inp.slide && f.grounded && f.slideT <= 0 && Math.hypot(f.vx, f.vz) > 4) {
+      const l = Math.hypot(f.vx, f.vz);
+      f.slideT = MOVE.slideTime; f.vx = (f.vx / l) * MOVE.slideSpeed; f.vz = (f.vz / l) * MOVE.slideSpeed;
+      f.anim = 'slide'; f.animT = 0;
+    }
+
+    // --- jumping: buffered presses, coyote time, slide-jump, wall jump, double jump ---
+    f.airT = f.grounded ? 0 : f.airT + dt;
+    if (f.grounded) f.jumped = false;
+    if (live && inp.jump) f.jumpBuf = 0.15;
+    f.jumpBuf = Math.max(0, f.jumpBuf - dt);
+    const coyote = !f.jumped && f.airT < 0.12;
+    const inRecovery = !!f.attack && f.attack.kind !== 'smash' && f.attack.t > f.attack.def.windup + f.attack.def.active;
+    if (live && f.jumpBuf > 0 && f.stunT <= 0 && !f.charging && (!f.attack || inRecovery) && (f.grounded || coyote || inp.jump)) {
+      if (inRecovery) f.attack = null; // jump-cancel recovery
+      if (f.dashT > 0) {
+        // dash-jump: carry the dash speed into the air
+        f.dashT = 0; f.vx = f.dashX * MOVE.sprint * 1.4; f.vz = f.dashZ * MOVE.sprint * 1.4; f.momentumT = 0.6;
+      }
+      if (f.grounded || coyote) {
+        f.jumpBuf = 0; f.jumped = true; f.jumpCut = false; f.jumps = 1;
+        if (f.slideT > 0) {
+          // slide-jump: long, low leap that keeps the slide speed
+          const l = Math.hypot(f.vx, f.vz) || 1;
+          f.vx = (f.vx / l) * Math.max(l * 1.12, MOVE.sprint * 1.3); f.vz = (f.vz / l) * Math.max(l * 1.12, MOVE.sprint * 1.3);
+          f.vy = MOVE.jump * 0.85; f.momentumT = 0.7; f.anim = 'flip'; f.animT = 0;
+        } else f.vy = MOVE.jump;
+        f.slideT = 0;
+      } else if (f.wallT < 0.2) {
+        f.jumpBuf = 0; f.jumped = true; f.jumpCut = true;
+        f.vy = MOVE.wallJumpUp; f.vx = f.wallNx * MOVE.wallJumpOut; f.vz = f.wallNz * MOVE.wallJumpOut; f.wallT = 9; f.jumps = 1;
+        f.anim = 'walljump'; f.animT = 0; f.momentumT = 0.35;
+      } else if (f.jumps > 0) { f.jumpBuf = 0; f.jumped = true; f.jumpCut = false; f.vy = MOVE.doubleJump; f.jumps--; f.anim = 'flip'; f.animT = 0; }
+    }
+    if (!f.grounded && this.isActive('lowgrav')) f.vy += MOVE.gravity * 0.5 * dt;
+    // variable jump height: releasing early cuts the rise; snappier fall, slight apex hang
+    if (!f.grounded && f.stunT <= 0) {
+      if (!inp.jh && !f.jumpCut && f.vy > 3 && f.jumped) { f.vy *= 0.5; f.jumpCut = true; }
+      if (f.vy < 0) f.vy -= MOVE.gravity * 0.6 * dt;
+      else if (f.vy < 2.5 && inp.jh) f.vy += MOVE.gravity * 0.3 * dt;
+      // wall slide: pushing into a wall slows the fall and keeps the wall-jump window open
+      if (f.wallT < 0.1 && f.vy < -4 && moving && wx * -f.wallNx + wz * -f.wallNz > 0.3) f.vy = -4;
+    }
+
+    // --- horizontal velocity ---
+    if (f.stunT > 0) {
+      f.stunT -= dt;
+      const fr = f.grounded ? 6 : 0.6;
+      f.vx -= f.vx * Math.min(1, fr * dt); f.vz -= f.vz * Math.min(1, fr * dt);
+    } else if (f.dashT > 0) {
+      f.dashT -= dt;
+      f.vx = f.dashX * MOVE.dashSpeed; f.vz = f.dashZ * MOVE.dashSpeed;
+      if (!f.grounded) f.vy = Math.max(f.vy, 0);
+      if (f.dashT <= 0) { const exit = MOVE.sprint * 1.15 * wdef.moveMul; f.vx = f.dashX * exit; f.vz = f.dashZ * exit; f.momentumT = 0.35; }
+    } else if (f.slideT > 0) {
+      f.slideT -= dt;
+      f.vx -= f.vx * 1.6 * dt; f.vz -= f.vz * 1.6 * dt;
+    } else {
+      let speed = (inp.sprint ? MOVE.sprint : MOVE.walk) * wdef.moveMul;
+      if (inp.block && f.grounded) speed *= 0.35;
+      if (f.attack) speed *= f.attack.kind === 'ability' ? 0.5 : 0.25;
+      if (f.charging) speed *= 0.4;
+      if (this.map.water && f.y < 0.3 && Math.abs(f.x - this.map.water.x) < this.map.water.w / 2) speed *= 0.6;
+      f.momentumT = Math.max(0, f.momentumT - dt);
+      const cur = Math.hypot(f.vx, f.vz);
+      // keep extra speed from dashes/slide-jumps for a moment instead of snapping back to run speed
+      if (moving && cur > speed && (f.momentumT > 0 || !f.grounded)) speed = Math.max(speed, cur - (f.grounded ? 14 : 4) * dt);
+      const tx = wx * speed, tz = wz * speed;
+      let accel = f.grounded ? MOVE.accelGround : MOVE.accelAir;
+      if (moving && cur > 1 && (f.vx * wx + f.vz * wz) / cur < -0.2) accel *= 1.8; // skid turn
+      if (!f.grounded && moving) accel *= 1.4; // a touch more air control
+      const dvx = tx - f.vx, dvz = tz - f.vz;
+      const dl = Math.hypot(dvx, dvz);
+      const maxDv = (moving || f.grounded ? accel : 0) * dt;
+      if (dl > 0 && maxDv > 0) { const k = Math.min(1, maxDv / dl); f.vx += dvx * k; f.vz += dvz * k; }
+    }
+
+    // --- attack progression ---
+    if (f.attack) this.stepAttack(f, dt);
+
+    const wasAir = !f.grounded;
+    const prevVy = f.vy;
+    integrate(f, this.map, dt, wx, wz);
+    if (f.onPad && f.vy <= 0.5) { f.vy = 22; f.jumps = 1; this.fx.push({ t: 'pad', x: f.x, y: f.y, z: f.z }); }
+    if (f.grounded) f.jumps = 1;
+    if (f.grounded && wasAir && f.slamming) this.slamImpact(f);
+    if (f.grounded && wasAir && prevVy < -8) { f.anim = 'land'; f.animT = 0; }
+
+    // facing
+    if (f.attack || inp.block || f.charging || f.brain) {
+      if (f.attack || inp.block || f.charging) f.yaw = lerpAngle(f.yaw, inp.yaw, Math.min(1, dt * 25));
+      else if (moving) f.yaw = lerpAngle(f.yaw, Math.atan2(-wx, -wz), Math.min(1, dt * 14));
+    } else if (moving) f.yaw = lerpAngle(f.yaw, Math.atan2(-wx, -wz), Math.min(1, dt * 14));
+
+    // state for animation
+    f.state = f.stunT > 0 ? 'stun' : f.dashT > 0 ? 'dash' : f.slideT > 0 ? 'slide' : f.charging ? 'charge' : f.attack ? 'attack' : f.braceT > 0 ? 'block' : inp.block && live ? 'block' : !f.grounded ? 'air' : Math.hypot(f.vx, f.vz) > 0.8 ? 'run' : 'idle';
+
+    // recovery: out-of-combat regen, health orbs, healing springs (comeback tools)
+    if (this.mode === 'royale' && this.phase === 'live' && f.hp < MAX_HP) {
+      if (!this.lastStand && this.time - f.lastDmgT > 6) f.hp = Math.min(MAX_HP, f.hp + 4 * dt);
+      for (const a of this.areas) if (Math.hypot(f.x - a.x, f.z - a.z) < a.r) f.hp = Math.min(MAX_HP, f.hp + 8 * dt);
+      for (let i = this.orbs.length - 1; i >= 0; i--) {
+        const o = this.orbs[i];
+        if (Math.hypot(o.x - f.x, o.z - f.z) < 1.7 && Math.abs(o.y - f.y) < 2.2) {
+          f.hp = Math.min(MAX_HP, f.hp + 35); f.stats.orbs++; this.orbs.splice(i, 1);
+          this.fx.push({ t: 'orb', x: o.x, y: o.y, z: o.z, a: f.id });
+        }
+      }
+    }
+    // hazards
+    if (f.y < this.map.killY) this.eliminate(f, f.lastHitBy && this.time - f.lastHitT < 8 ? f.lastHitBy : null, 'fell');
+    if (this.zone && this.phase === 'live' && Math.hypot(f.x - this.zone.x, f.z - this.zone.z) > this.zone.r) {
+      this.damage(f, (2 + this.zone.stage * 2) * dt, null);
+    }
+
+    // clear edge inputs
+    inp.jump = inp.dash = inp.slide = inp.light = inp.heavy = inp.ab1 = inp.ab2 = inp.interact = false;
+    f.ack = inp.seq;
+  }
+
+  private startAttack(f: Fighter, kind: 'light' | 'heavy') {
+    const w = WEAPONS[f.weapon];
+    let def: AttackDef, key: string, idx = 0, k: 'light' | 'heavy' | 'air' = kind;
+    if (!f.grounded && kind === 'light') { def = w.air; key = 'air'; k = 'air'; }
+    else if (kind === 'heavy') { def = w.heavy; key = 'heavy'; }
+    else {
+      idx = f.comboT > 0 && f.comboIdx < w.light.length ? f.comboIdx : 0;
+      def = w.light[idx]; key = `light${idx}`;
+    }
+    f.yaw = f.input.yaw;
+    f.attack = { def, key, t: 0, hit: new Set(), kind: k, idx };
+    f.anim = key; f.animT = 0;
+    const lunge = kind === 'heavy' ? (f.weapon === 'katana' ? 16 : f.weapon === 'spear' || f.weapon === 'rapier' ? 11 : 5) : 3;
+    if (f.grounded) { f.vx += -Math.sin(f.yaw) * lunge; f.vz += -Math.cos(f.yaw) * lunge; }
+  }
+
+  /** Rush attack: light attack out of a sprint/dash closes distance with a lunging strike. */
+  private startRush(f: Fighter) {
+    const l0 = WEAPONS[f.weapon].light[0];
+    const def: AttackDef = { windup: 0.05, active: 0.2, recovery: 0.32, range: l0.range + 0.4, arc: Math.min(Math.PI, l0.arc * 1.2 + 0.2), damage: Math.round(l0.damage * 1.5 + 4), knockback: 9, lift: 3 };
+    f.yaw = f.input.yaw;
+    f.attack = { def, key: 'rush', t: 0, hit: new Set(), kind: 'rush', idx: 0 };
+    f.anim = 'rush'; f.animT = 0;
+    this.fx.push({ t: 'rush', x: f.x, y: f.y, z: f.z, a: f.id, w: f.weapon });
+  }
+
+  /** Huss-Smash: the weapon's charged special. power 0..1 scales damage. */
+  private startSmash(f: Fighter, power: number) {
+    const sm = WEAPONS[f.weapon].smash;
+    const active = sm.kind === 'iaido' ? 0.18 : sm.kind === 'pierce' ? 0.28 : sm.kind === 'cyclone' ? (sm.hits ?? 3) * 0.13 : sm.kind === 'flurry' ? (sm.hits ?? 6) * 0.07 : sm.kind === 'vortex' ? 0.42 : sm.kind === 'counter' ? 0.05 : 0.12;
+    const def: AttackDef = { windup: sm.kind === 'counter' ? 0.02 : 0.1, active, recovery: 0.42, range: sm.range, arc: Math.PI, damage: sm.damage, knockback: sm.knockback, lift: sm.lift };
+    f.yaw = f.input.yaw;
+    f.attack = { def, key: 'smash', t: 0, hit: new Set(), kind: 'smash', idx: 0, smash: sm, power, hits: 0 };
+    f.anim = `smash_${sm.kind}`; f.animT = 0;
+    if (sm.kind === 'counter') { f.braceT = 0.6; f.attack = null; f.anim = 'brace'; }
+    if (sm.kind === 'rising') { f.vy = 14; f.grounded = false; }
+    if (sm.kind === 'iaido') f.invulnT = Math.max(f.invulnT, active + 0.12);
+    this.fx.push({ t: 'smash', x: f.x, y: f.y, z: f.z, a: f.id, w: f.weapon, k: sm.kind, d: Math.round(power * 100) });
+  }
+
+  private smashScale(f: Fighter) { return 0.65 + 0.35 * (f.attack?.power ?? 1); }
+
+  private stepAttack(f: Fighter, dt: number) {
+    const a = f.attack!;
+    a.t += dt;
+    const d = a.def;
+    const fxv = -Math.sin(f.yaw), fzv = -Math.cos(f.yaw);
+    if (a.kind === 'rush' && a.t < d.windup + d.active) { f.vx = fxv * 20; f.vz = fzv * 20; }
+    if (a.kind === 'smash' && a.smash) this.stepSmash(f, a, dt, fxv, fzv);
+    else if (a.t >= d.windup && a.t <= d.windup + d.active) {
+      if (a.kind === 'ability' && a.key === 'tornado') {
+        a.tick = (a.tick ?? 0) - dt;
+        if (a.tick <= 0) { a.hit.clear(); a.tick = 0.2; }
+      }
+      this.hitCone(f, d, a.hit, a.kind === 'rush' ? 'rush' : a.kind === 'heavy' ? 'heavy' : 'light');
+      if (a.kind === 'heavy' && f.weapon === 'hammer' && f.grounded && a.t - dt < d.windup) this.fx.push({ t: 'slam', x: f.x, y: f.y, z: f.z, a: f.id });
+    }
+    if (a.t >= d.windup + d.active + d.recovery) {
+      if (a.kind === 'light') { f.comboIdx = a.idx + 1; f.comboT = WEAPONS[f.weapon].comboWindow; }
+      else { f.comboIdx = 0; }
+      f.attack = null;
+    }
+  }
+
+  private stepSmash(f: Fighter, a: NonNullable<Fighter['attack']>, dt: number, fx: number, fz: number) {
+    const sm = a.smash!, d = a.def, sc = this.smashScale(f);
+    const inActive = a.t >= d.windup && a.t <= d.windup + d.active;
+    const dmg = sm.damage * sc, kb = sm.knockback * sc;
+    switch (sm.kind) {
+      case 'iaido': case 'pierce': {
+        if (inActive) {
+          const v = (sm.dash ?? 7) / d.active;
+          f.vx = fx * v; f.vz = fz * v; f.vy = Math.max(f.vy, 0);
+          this.hitCone(f, { ...d, range: sm.range, arc: 1.6, damage: dmg, knockback: kb, lift: sm.lift }, a.hit, 'smash');
+          if (sm.kind === 'pierce' && a.carry) { const c = this.fighters.get(a.carry); if (c && c.alive) { c.x = f.x + fx * 1.3; c.z = f.z + fz * 1.3; c.vx = f.vx; c.vz = f.vz; c.stunT = Math.max(c.stunT, 0.3); } }
+        } else if (a.t > d.windup + d.active && !a.fired) { a.fired = true; f.vx *= 0.25; f.vz *= 0.25; }
+        break;
+      }
+      case 'cyclone': case 'flurry': {
+        if (inActive) {
+          const n = sm.hits ?? 3, per = d.active / n;
+          const idx = Math.floor((a.t - d.windup) / per);
+          if (idx > (a.hits ?? 0) - 1) { a.hits = idx + 1; a.hit.clear(); }
+          const arc = sm.kind === 'cyclone' ? Math.PI : 0.35;
+          if (sm.kind === 'cyclone') { f.vx = fx * 5; f.vz = fz * 5; }
+          this.hitCone(f, { ...d, range: sm.range, arc, damage: dmg, knockback: kb * (idx === n - 1 ? 1.8 : 0.4), lift: idx === n - 1 ? sm.lift + 3 : 1 }, a.hit, 'smash');
+        }
+        break;
+      }
+      case 'vortex': {
+        if (inActive) {
+          for (const t of this.fighters.values()) {
+            if (t === f || !t.alive) continue;
+            const dx = f.x - t.x, dz = f.z - t.z, dd = Math.hypot(dx, dz);
+            if (dd < sm.range && dd > 1.2 && Math.abs(t.y - f.y) < 3) { t.vx = (dx / dd) * 16; t.vz = (dz / dd) * 16; t.stunT = Math.max(t.stunT, 0.15); t.charging = false; }
+          }
+        } else if (a.t > d.windup + d.active && !a.fired) { a.fired = true; this.radialHit(f, 3.2, dmg, kb, sm.lift, a.hit, false); }
+        break;
+      }
+      default: {
+        if (a.t >= d.windup && !a.fired) {
+          a.fired = true;
+          if (sm.kind === 'quake' || sm.kind === 'nova') this.radialHit(f, sm.range, dmg, kb, sm.lift, a.hit, true);
+          else if (sm.kind === 'gust') this.hitCone(f, { ...d, range: sm.range, arc: 0.8, damage: dmg, knockback: kb, lift: sm.lift }, a.hit, 'smash');
+          else if (sm.kind === 'chain') {
+            let best: Fighter | null = null, bd = sm.range + 0.5;
+            for (const t of this.fighters.values()) {
+              if (t === f || !t.alive || Math.abs(t.y - f.y) > 2.5) continue;
+              const dx = t.x - f.x, dz = t.z - f.z, dd = Math.hypot(dx, dz);
+              if (dd < bd && (dx * fx + dz * fz) / (dd || 1) > 0.94) { bd = dd; best = t; }
+            }
+            if (best) { const l = bd || 1; this.applyHit(f, best, dmg, kb, sm.lift, (best.x - f.x) / l, (best.z - f.z) / l, 'smash'); best.stunT = Math.max(best.stunT, 0.8); }
+          } else {
+            // burst / cleave / rising: big frontal arc
+            const arc = sm.kind === 'cleave' ? 1.9 : 1.05;
+            this.hitCone(f, { ...d, range: sm.range, arc, damage: dmg, knockback: kb, lift: sm.lift }, a.hit, 'smash');
+          }
+        }
+      }
+    }
+  }
+
+  /** Area hit around a fighter. aoe = cannot be blocked or parried (dodge or jump it). */
+  private radialHit(f: Fighter, range: number, dmg: number, kb: number, lift: number, hitSet: Set<string>, aoe: boolean) {
+    for (const t of this.fighters.values()) {
+      if (t === f || !t.alive || hitSet.has(t.id)) continue;
+      const dx = t.x - f.x, dz = t.z - f.z, d = Math.hypot(dx, dz);
+      if (d > range || Math.abs(t.y - f.y) > (aoe ? 1.2 : 2.5)) continue; // airborne fighters dodge ground quakes
+      hitSet.add(t.id);
+      const fall = 1 - (d / range) * 0.45;
+      this.applyHit(f, t, dmg * fall, kb * fall, lift, dx / (d || 1), dz / (d || 1), aoe ? 'smashAoE' : 'smash');
+    }
+  }
+
+  private braceWhiff(f: Fighter) {
+    // Iron Wall expired without being hit: small strike
+    this.hitConeCustom(f, 2.4, 70, (t, dx, dz) => this.applyHit(f, t, 12, 8, 3, dx, dz, 'smash'));
+  }
+
+  /** Server-side hit detection: swing cone (range + half-angle) against target cylinders, height-checked. */
+  private hitCone(f: Fighter, d: AttackDef, hitSet: Set<string>, tag = 'light') {
+    const fx = -Math.sin(f.yaw), fz = -Math.cos(f.yaw);
+    for (const t of this.fighters.values()) {
+      if (t === f || !t.alive || hitSet.has(t.id)) continue;
+      const dx = t.x - f.x, dz = t.z - f.z, dy = t.y - f.y;
+      if (Math.abs(dy) > 1.9) continue;
+      const dist = Math.hypot(dx, dz);
+      if (dist > d.range + MOVE.radius) continue;
+      if (dist > 0.6) {
+        const cos = (dx * fx + dz * fz) / dist;
+        const ang = Math.acos(Math.max(-1, Math.min(1, cos))) - Math.atan(MOVE.radius / dist);
+        if (ang > d.arc) continue;
+      }
+      hitSet.add(t.id);
+      if (t.invulnT > 0 && t.dashT > 0) {
+        // perfect dodge: dashed through an active hitbox
+        t.dashCd = 0; t.counterT = Math.max(t.counterT, 1.0); t.stats.perfects++;
+        this.fx.push({ t: 'perfect', x: t.x, y: t.y + 1.1, z: t.z, a: t.id, v: f.id });
+        continue;
+      }
+      const l = dist || 1;
+      if (f.attack?.smash?.kind === 'pierce' && !f.attack.carry) f.attack.carry = t.id;
+      this.applyHit(f, t, d.damage, d.knockback, d.lift, dx / l, dz / l, tag);
+    }
+  }
+
+  applyHit(att: Fighter, vic: Fighter, dmg: number, knock: number, lift: number, dirX: number, dirZ: number, tag = 'light') {
+    if (vic.invulnT > 0 || !vic.alive) return;
+    // Iron Wall counter
+    if (vic.braceT > 0) {
+      vic.braceT = 0;
+      const sm = WEAPONS[vic.weapon].smash;
+      this.fx.push({ t: 'parry', x: vic.x, y: vic.y + 1.1, z: vic.z, a: vic.id, v: att.id, k: 'counter' });
+      vic.stats.parries++;
+      this.applyHit(vic, att, sm.damage * RARITIES[vic.rarity].mul, sm.knockback, sm.lift, -dirX, -dirZ, 'smash');
+      return;
+    }
+    dmg *= RARITIES[att.rarity].mul;
+    if (att.counterT > 0) dmg *= att.weapon === 'rapier' ? 2.2 : 1.35;
+    if (this.lastStand) dmg *= 1.25;
+    if (this.mode === 'knockout') knock *= 1 + (MAX_HP - vic.hp) / 45;
+    const facing = -Math.sin(vic.yaw) * -dirX + -Math.cos(vic.yaw) * -dirZ;
+    const unblockable = tag === 'smashAoE';
+    const guarding = !unblockable && vic.state === 'block' && facing > 0.2;
+    if (guarding && this.time - vic.blockStart <= PARRY_WINDOW) {
+      // PARRY: no damage, attacker staggered, defender gets a counter window
+      att.stunT = 0.75; att.attack = null; att.charging = false;
+      att.vx = dirX * 6; att.vz = dirZ * 6;
+      vic.counterT = vic.weapon === 'rapier' ? 2 : 1.2; vic.stats.parries++;
+      this.fx.push({ t: 'parry', x: vic.x, y: vic.y + 1.1, z: vic.z, a: vic.id, v: att.id });
+      return;
+    }
+    let tagOut = tag;
+    if (guarding) {
+      const breaker = WEAPONS[att.weapon].cls === 'Heavy' && (tag === 'heavy' || tag === 'smash');
+      if (breaker) { dmg *= 0.6; knock *= 0.7; vic.stunT = 0.55; tagOut = 'guardbreak'; }
+      else { dmg *= WEAPONS[vic.weapon].blockMul ?? BLOCK_DAMAGE_MUL; knock *= BLOCK_KNOCK_MUL; lift = 0; }
+      this.fx.push({ t: 'block', x: vic.x, y: vic.y + 1.1, z: vic.z, a: att.id, v: vic.id, k: breaker ? 'break' : undefined });
+    } else {
+      // combo scaling: each consecutive hit stuns a little less; 9+ triggers a breaker
+      vic.comboOnMe = this.time - vic.comboOnMeT < 1.4 ? vic.comboOnMe + 1 : 1;
+      vic.comboOnMeT = this.time;
+      const scale = Math.max(0.4, 1 - (vic.comboOnMe - 1) * 0.07);
+      vic.stunT = Math.min(0.9, (0.16 + Math.abs(knock) * 0.02) * (WEAPONS[att.weapon].stunMul ?? 1) * scale);
+      vic.attack = null; vic.slideT = 0; vic.dashT = 0; vic.charging = false;
+      att.myCombo = this.time - att.myComboT < 1.5 ? att.myCombo + 1 : 1;
+      att.myComboT = this.time;
+      att.stats.maxCombo = Math.max(att.stats.maxCombo, att.myCombo);
+      if (!vic.grounded) att.stats.airHits++;
+    }
+    // finisher: heavy / smash / rush blows that would end a fighter (or execute a nearly-dead one)
+    const heavyish = tag === 'heavy' || tag === 'smash' || tag === 'smashAoE' || tag === 'rush';
+    let finisher = false;
+    if (this.mode === 'royale' && heavyish && !guarding && (vic.hp - dmg <= 0 || vic.hp <= 12)) { dmg = Math.max(dmg, vic.hp + 1); finisher = true; }
+    if (!guarding) this.fx.push({ t: finisher ? 'finisher' : 'hit', x: vic.x, y: vic.y + 1.1, z: vic.z, a: att.id, v: vic.id, d: Math.round(dmg), w: att.weapon, k: tagOut });
+    vic.vx = dirX * knock; vic.vz = dirZ * knock;
+    vic.vy = vic.grounded && lift < 0 ? 2 : lift;
+    vic.lastHitBy = att.id; vic.lastHitT = this.time;
+    att.stats.hits++; att.stats.dmg += Math.round(Math.min(dmg, vic.hp + 0)); att.stats.weaponHits[att.weapon] = (att.stats.weaponHits[att.weapon] ?? 0) + 1;
+    if (tag === 'smash' || tag === 'smashAoE') att.stats.smashHits++;
+    if (tag === 'rush') att.stats.rushHits++;
+    if (finisher) att.stats.finishers++;
+    this.damage(vic, dmg, att);
+    if (vic.alive && vic.comboOnMe >= 9) {
+      vic.comboOnMe = 0; vic.invulnT = 0.8; vic.stunT = 0; vic.stats.breakers++;
+      for (const t of this.fighters.values()) {
+        if (t === vic || !t.alive) continue;
+        const dx = t.x - vic.x, dz = t.z - vic.z, dd = Math.hypot(dx, dz);
+        if (dd < 3.5) { t.vx = (dx / (dd || 1)) * 14; t.vz = (dz / (dd || 1)) * 14; t.vy = 5; t.stunT = 0.35; t.attack = null; }
+      }
+      this.fx.push({ t: 'breaker', x: vic.x, y: vic.y + 1, z: vic.z, a: vic.id });
+    }
+  }
+
+  private damage(f: Fighter, amount: number, by: Fighter | null) {
+    if (!f.alive) return;
+    f.lastDmgT = this.time;
+    if (this.mode === 'knockout') { f.hp = Math.max(0, f.hp - amount); return; } // HP = knockback resistance
+    f.hp -= amount;
+    if (f.hp <= 0) this.eliminate(f, by ? by.id : f.lastHitBy && this.time - f.lastHitT < 6 ? f.lastHitBy : null, by ? 'ko' : 'zone');
+  }
+
+  private eliminate(f: Fighter, byId: string | null, how: string) {
+    if (!f.alive || this.phase === 'countdown') return;
+    f.alive = false; f.hp = 0; f.state = 'dead'; f.attack = null; f.charging = false; f.braceT = 0;
+    const killer = byId ? this.fighters.get(byId) : null;
+    if (killer && killer !== f) { killer.kills++; killer.stats.kills++; killer.stats.weaponKills[killer.weapon] = (killer.stats.weaponKills[killer.weapon] ?? 0) + 1; }
+    // drop weapon + a health orb for the victor
+    if (f.weapon !== 'fists' && f.y > this.map.killY + 2) this.weapons.push({ id: ++this.weaponSeq, w: f.weapon, x: f.x, y: Math.max(f.y, 0) + 0.3, z: f.z, r: f.rarity });
+    if (this.mode === 'royale' && f.y > this.map.killY + 2) this.orbs.push({ id: ++this.orbSeq, x: f.x + 0.8, y: Math.max(f.y, 0) + 0.6, z: f.z });
+    f.weapon = 'fists'; f.rarity = 0;
+    const secondWind = this.mode === 'royale' && f.lives > 0 && this.liveTime < SECOND_WIND_UNTIL && this.phase === 'live';
+    const verb = how === 'fell' ? 'knocked out' : 'eliminated';
+    const msg = killer && killer !== f ? `${killer.name} ${verb} ${f.name}` : `${f.name} ${how === 'fell' ? 'fell out of the arena' : 'was caught by the zone'}`;
+    this.fx.push({ t: 'elim', x: f.x, y: f.y + 1, z: f.z, a: killer?.id, v: f.id, msg: secondWind ? `${msg} · Second Wind` : msg, k: secondWind ? 'sw' : undefined });
+    if (secondWind) { f.lives--; f.respawnT = 5; f.stats.secondWinds++; return; }
+    f.placement = this.placeCounter--;
+    this.checkEnd();
+  }
+
+  private remaining() { let n = 0; for (const x of this.fighters.values()) if (x.alive || x.respawnT > 0) n++; return n; }
+  private checkEnd() {
+    const n = this.remaining();
+    if (n <= 1 && this.phase === 'live') this.finish();
+    else if (!this.lastStand && this.phase === 'live' && n <= (this.mode === 'royale' ? 4 : 2) && this.liveTime > 20) {
+      this.lastStand = true; this.stage = this.mode === 'royale' ? 'Last Stand' : 'Final Duel';
+      this.fx.push({ t: 'event', x: 0, y: 0, z: 0, k: 'laststand', msg: this.stage });
+    }
+  }
+
+  private respawn(f: Fighter) {
+    // drop back in somewhere inside the zone, away from everyone
+    let best = { x: 0, z: 0 }, bestD = -1;
+    for (let i = 0; i < 12; i++) {
+      const cx = this.zone?.x ?? 0, cz = this.zone?.z ?? 0, rr = (this.zone?.r ?? 40) * 0.7;
+      const a = Math.random() * Math.PI * 2, d = Math.random() * rr;
+      const x = Math.max(-this.map.half + 3, Math.min(this.map.half - 3, cx + Math.cos(a) * d)), z = Math.max(-this.map.half + 3, Math.min(this.map.half - 3, cz + Math.sin(a) * d));
+      let near = 1e9;
+      for (const o of this.fighters.values()) if (o.alive) near = Math.min(near, Math.hypot(o.x - x, o.z - z));
+      if (near > bestD) { bestD = near; best = { x, z }; }
+    }
+    Object.assign(f, { alive: true, hp: MAX_HP, x: best.x, y: 14, z: best.z, vx: 0, vy: -6, vz: 0, invulnT: 2.5, stunT: 0, respawnT: 0, state: 'air' as PState, lastDmgT: this.time });
+    this.fx.push({ t: 'respawn', x: f.x, y: 0, z: f.z, a: f.id });
+  }
+
+  isActive(id: string) { return this.active.some((e) => e.id === id && e.until > this.liveTime); }
+
+  private runEvents(dt: number) {
+    while (this.schedule.length && this.schedule[0].at <= this.liveTime) {
+      const e = this.schedule.shift()!;
+      if (e.stage) { if (!this.lastStand) this.stage = e.stage; this.fx.push({ t: 'event', x: 0, y: 0, z: 0, k: 'stage', msg: e.stage }); continue; }
+      if (e.id === 'supply') this.spawnSupply(e.name.startsWith('Legendary'));
+      if (e.id === 'springs') {
+        this.areas = [];
+        for (let i = 0; i < 3; i++) {
+          const cx = this.zone?.x ?? 0, cz = this.zone?.z ?? 0, rr = (this.zone?.r ?? 40) * 0.6, a = Math.random() * Math.PI * 2, d = Math.random() * rr;
+          this.areas.push({ kind: 'springs', x: cx + Math.cos(a) * d, z: cz + Math.sin(a) * d, r: 4.5 });
+        }
+      }
+      if (e.dur) this.active.push({ id: e.id, name: e.name, until: this.liveTime + e.dur });
+      this.fx.push({ t: 'event', x: 0, y: 0, z: 0, k: e.id, msg: e.name });
+    }
+    this.active = this.active.filter((a) => a.until > this.liveTime);
+    if (!this.isActive('springs')) this.areas = [];
+    // falling supply crates
+    for (const w of this.weapons) {
+      if (!w.fall) continue;
+      w.vy = (w.vy ?? -4) - 6 * dt;
+      w.y += Math.max(-9, w.vy) * dt;
+      const floor = raycast(this.map, w.x, w.y + 0.5, w.z, 0, -1, 0, 60);
+      const gy = floor !== null ? w.y + 0.5 - floor : this.map.ground ? 0 : -999;
+      if (w.y <= gy + 0.3) { w.y = gy + 0.3; w.fall = false; this.fx.push({ t: 'supply', x: w.x, y: w.y, z: w.z }); }
+    }
+    void dt;
+  }
+
+  private spawnSupply(legendary: boolean) {
+    const cx = this.zone?.x ?? 0, cz = this.zone?.z ?? 0, rr = (this.zone?.r ?? 30) * 0.55;
+    const a = Math.random() * Math.PI * 2, d = Math.random() * rr;
+    const x = Math.max(-this.map.half + 4, Math.min(this.map.half - 4, cx + Math.cos(a) * d)), z = Math.max(-this.map.half + 4, Math.min(this.map.half - 4, cz + Math.sin(a) * d));
+    const w = WEAPON_LIST[Math.floor(Math.random() * WEAPON_LIST.length)];
+    this.weapons.push({ id: ++this.weaponSeq, w, x, y: 45, z, r: legendary ? 3 : Math.max(2, rollRarity(0.1)), fall: true, vy: -4, sup: true });
+    for (let i = 0; i < 2; i++) this.orbs.push({ id: ++this.orbSeq, x: x + (i ? 1.6 : -1.6), y: 0.6, z: z + 1 });
+  }
+
+  private finish() {
+    if (this.phase === 'ended') return;
+    this.phase = 'ended';
+    this.timer = 8;
+    for (const f of this.fighters.values()) if (!f.alive && f.respawnT > 0) { f.respawnT = 0; f.placement = this.placeCounter--; }
+    const alive = [...this.fighters.values()].filter((x) => x.alive).sort((a, b) => b.hp - a.hp);
+    alive.forEach((f) => { f.placement = this.placeCounter--; });
+    const winner = alive[alive.length - 1] ?? null; // gets placement 1 (last decremented)
+    const results = new Map<string, MatchResult>();
+    for (const f of this.fighters.values()) {
+      if (f.bot) continue;
+      const win = f.placement === 1;
+      results.set(f.id, {
+        winnerId: winner?.id ?? null, winnerName: winner?.name ?? 'Nobody', placement: f.placement, total: this.fighters.size, kills: f.kills,
+        xp: 0, coins: 0, mode: this.mode, stats: f.stats,
+      });
+      void win;
+    }
+    this.onEnd(this, results);
+  }
+
+  private tryPickup(f: Fighter) {
+    let best: WeaponEnt | null = null, bd = 2.4;
+    for (const w of this.weapons) {
+      if (w.fall) continue;
+      const d = Math.hypot(w.x - f.x, w.z - f.z);
+      if (d < bd && Math.abs(w.y - f.y) < 2) { bd = d; best = w; }
+    }
+    if (!best) return;
+    this.weapons = this.weapons.filter((w) => w !== best);
+    if (f.weapon !== 'fists') this.weapons.push({ id: ++this.weaponSeq, w: f.weapon, x: f.x, y: f.y + 0.3, z: f.z, r: f.rarity });
+    f.weapon = best.w; f.rarity = best.r; f.comboIdx = 0;
+    if (best.sup) f.stats.supply++;
+    f.mv = f.bot ? 0 : masteryVariant(masteryLevel(f.mastery[f.weapon] ?? 0));
+    this.fx.push({ t: 'pickup', x: f.x, y: f.y, z: f.z, a: f.id, w: best.w, d: best.r, msg: `${['', 'Rare ', 'Epic ', 'Legendary '][best.r]}${WEAPONS[best.w].name}` });
+  }
+
+  private useAbility(f: Fighter, slot: 0 | 1, wx: number, wz: number) {
+    const id = f.abilities[slot];
+    f.cd[slot] = ABILITIES[id].cooldown;
+    f.anim = id; f.animT = 0;
+    const fx = -Math.sin(f.input.yaw), fz = -Math.cos(f.input.yaw);
+    switch (id) {
+      case 'shockwave': {
+        for (const t of this.fighters.values()) {
+          if (t === f || !t.alive) continue;
+          const dx = t.x - f.x, dz = t.z - f.z, d = Math.hypot(dx, dz);
+          if (d < 6.5 && Math.abs(t.y - f.y) < 3) this.applyHit(f, t, 8, 17 * (1 - d / 10), 6, dx / (d || 1), dz / (d || 1));
+        }
+        this.fx.push({ t: 'shockwave', x: f.x, y: f.y + 0.5, z: f.z, a: f.id });
+        break;
+      }
+      case 'blink': {
+        const moving = Math.hypot(wx, wz) > 0.1;
+        const dx = moving ? wx : fx, dz = moving ? wz : fz, l = Math.hypot(dx, dz) || 1;
+        const sx = f.x, sy = f.y, sz = f.z;
+        let dist = 0;
+        for (let d = 0.5; d <= 8; d += 0.5) {
+          if (insideSolid(this.map, sx + (dx / l) * d, sy, sz + (dz / l) * d)) break;
+          dist = d;
+        }
+        f.x = sx + (dx / l) * dist; f.z = sz + (dz / l) * dist;
+        f.invulnT = 0.2; f.vy = Math.max(f.vy, 0);
+        this.fx.push({ t: 'blink', x: sx, y: sy + 1, z: sz, a: f.id, msg: `${f.x.toFixed(2)},${f.y.toFixed(2)},${f.z.toFixed(2)}` });
+        break;
+      }
+      case 'slam': {
+        f.slamming = true;
+        if (f.grounded) f.vy = 13; else f.vy = -32;
+        setTimeout(() => { if (f.alive && f.slamming && !f.grounded) f.vy = -32; }, 350);
+        break;
+      }
+      case 'grapple': {
+        const cp = Math.cos(f.input.pitch);
+        const dx = fx * cp, dz = fz * cp; // pitch>0 = looking up
+        const dyy = Math.sin(f.input.pitch);
+        const hit = raycast(this.map, f.x, f.y + 1.5, f.z, dx, dyy, dz, 28);
+        if (hit !== null && hit > 2) {
+          const px = f.x + dx * hit, py = f.y + 1.5 + dyy * hit, pz = f.z + dz * hit;
+          const vx = px - f.x, vy = py - f.y, vz = pz - f.z, l = Math.hypot(vx, vy, vz);
+          f.vx = (vx / l) * 24; f.vy = (vy / l) * 24 + 6; f.vz = (vz / l) * 24;
+          f.stunT = 0; f.jumps = 1;
+          this.fx.push({ t: 'grapple', x: px, y: py, z: pz, a: f.id });
+        } else {
+          f.cd[slot] = 1; // whiff: short cooldown, counterplay is aiming
+        }
+        break;
+      }
+      case 'tornado': {
+        f.attack = { def: { windup: 0.1, active: 0.9, recovery: 0.25, range: 2.8, arc: Math.PI, damage: 4, knockback: 6, lift: 3 }, key: 'tornado', t: 0, hit: new Set(), kind: 'ability', idx: 0 };
+        this.fx.push({ t: 'tornado', x: f.x, y: f.y, z: f.z, a: f.id });
+        break;
+      }
+      case 'uppercut': {
+        f.yaw = f.input.yaw;
+        const hitSet = new Set<string>();
+        this.hitConeCustom(f, 2.6, 60, (t, dx, dz) => { hitSet.add(t.id); this.applyHit(f, t, 13, 2, 17, dx, dz); });
+        f.vy = 10; f.grounded = false;
+        this.fx.push({ t: 'uppercut', x: f.x, y: f.y + 1, z: f.z, a: f.id });
+        break;
+      }
+    }
+  }
+
+  private hitConeCustom(f: Fighter, range: number, arcDeg: number, cb: (t: Fighter, dx: number, dz: number) => void) {
+    const fx = -Math.sin(f.yaw), fz = -Math.cos(f.yaw);
+    for (const t of this.fighters.values()) {
+      if (t === f || !t.alive) continue;
+      const dx = t.x - f.x, dz = t.z - f.z, d = Math.hypot(dx, dz);
+      if (d > range + MOVE.radius || Math.abs(t.y - f.y) > 2) continue;
+      if (d > 0.6 && Math.acos(Math.max(-1, Math.min(1, (dx * fx + dz * fz) / d))) > (arcDeg * Math.PI) / 180) continue;
+      cb(t, dx / (d || 1), dz / (d || 1));
+    }
+  }
+
+  private slamImpact(f: Fighter) {
+    f.slamming = false;
+    for (const t of this.fighters.values()) {
+      if (t === f || !t.alive) continue;
+      const dx = t.x - f.x, dz = t.z - f.z, d = Math.hypot(dx, dz);
+      if (d < 5 && Math.abs(t.y - f.y) < 2.5) this.applyHit(f, t, 18, 11, 9, dx / (d || 1), dz / (d || 1));
+    }
+    this.fx.push({ t: 'slam', x: f.x, y: f.y, z: f.z, a: f.id });
+  }
+
+  private updateZone(dt: number) {
+    const z = this.zone;
+    if (!z) return;
+    z.t += dt;
+    const WAIT = ZONE_WAIT[Math.min(z.stage, ZONE_WAIT.length - 1)], SHRINK = ZONE_SHRINK[Math.min(z.stage, ZONE_SHRINK.length - 1)];
+    if (z.stage < ZONE_RADII.length - 1) {
+      if (z.t > WAIT) {
+        const k = Math.min(1, (z.t - WAIT) / SHRINK);
+        z.to = ZONE_RADII[z.stage + 1];
+        z.r = z.from + (z.to - z.from) * k;
+        if (k >= 1) { z.stage++; z.from = z.r; z.t = 0; }
+      } else z.to = ZONE_RADII[z.stage + 1];
+    }
+  }
+
+  zoneShrinkIn() { const z = this.zone; if (!z) return 0; return Math.max(0, ZONE_WAIT[Math.min(z.stage, ZONE_WAIT.length - 1)] - z.t); }
+
+  private snapOf(f: Fighter): PlayerSnap {
+    return {
+      id: f.id, n: f.name, bot: f.bot, x: r2(f.x), y: r2(f.y), z: r2(f.z), vx: r2(f.vx), vy: r2(f.vy), vz: r2(f.vz), yaw: r2(f.yaw), hp: Math.ceil(Math.max(0, f.hp)), w: f.weapon, r: f.rarity, mv: f.mv,
+      st: f.alive ? f.state : 'dead', an: f.anim, at: r2(f.animT), k: f.kills, cos: f.cos, cd1: r2(f.cd[0]), cd2: r2(f.cd[1]), ab: f.abilities,
+      ch: f.charging ? r2(Math.min(1, f.charge / SMASH_FULL)) : 0, ct: r2(f.counterT), rs: f.alive ? 0 : Math.ceil(f.respawnT), lv: f.lives, ti: f.title, rk: f.rank,
+    };
+  }
+
+  private broadcast() {
+    const players = [...this.fighters.values()].map((f) => this.snapOf(f));
+    const events: ActiveEvent[] = this.active.map((e) => ({ id: e.id, name: e.name, left: Math.ceil(e.until - this.liveTime) }));
+    if (this.lastStand) events.unshift({ id: 'laststand', name: this.stage, left: 0 });
+    const base: Omit<Snapshot, 'ack'> = {
+      t: r2(this.time), phase: this.phase, stage: this.stage, timer: Math.max(0, Math.ceil(this.timer)), alive: this.remaining(), players,
+      weapons: this.weapons.map(({ id, w, x, y, z, r, fall }) => ({ id, w, x: r2(x), y: r2(y), z: r2(z), r, fall })),
+      orbs: this.orbs, areas: this.areas, events,
+      zone: this.zone ? { x: r2(this.zone.x), z: r2(this.zone.z), r: r2(this.zone.r), next: this.zone.to, shrinkIn: Math.ceil(this.zoneShrinkIn()) } : null,
+      fx: this.fx,
+    };
+    for (const f of this.fighters.values()) {
+      if (f.bot || !f.socketId || !f.connected) continue;
+      this.io.to(f.socketId).emit('snap', { ...base, ack: f.ack });
+    }
+  }
+}
+
+function r2(n: number) { return Math.round(n * 100) / 100; }
+function lerpAngle(a: number, b: number, t: number) {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+}

@@ -1,0 +1,3 @@
+Character models, animations and weapon models: KayKit Adventurers Character Pack 1.0
+by Kay Lousberg (www.kaylousberg.com) — CC0 1.0 (public domain).
+Processed for HUSSS HUSS ARENA: unused clips and rig-helper channels removed, meshes/animations split.
