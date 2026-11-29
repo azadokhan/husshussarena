@@ -11,9 +11,13 @@ import type { RenderPlayer } from '../game/interp';
 import { Hud } from './Hud';
 import { DojoOverlay } from './Dojo';
 import { EmoteWheel } from './EmoteWheel';
+import { TouchControls, isTouchDevice } from './TouchControls';
 import { LESSONS } from '../../../shared/dojo';
 import { CHARACTER_NAMES, loadAssets, onProgress } from '../game/assets';
-import { initAudio, sfx } from '../game/audio';
+import { initAudio, sfx, whenAudioUnlocked } from '../game/audio';
+import { music } from '../game/music';
+import { snapSubs } from '../net';
+import type { Snapshot } from '../../../shared/types';
 import { SettingsPanel } from './Settings';
 import { Armory, Leaderboard, ProgressScreen, RankBadge, ResultsCard } from './Progression';
 import { levelInfo } from '../../../shared/progression';
@@ -58,6 +62,17 @@ export default function App() {
   const [prog, setProg] = useState(0);
   useEffect(() => { const off = onProgress(setProg); loadAssets().then(() => setReady(true)).catch((e) => { console.error(e); setToast('Could not load game assets'); }); return off; }, []);
 
+  // soundtrack: calm menu theme; battle theme in matches that heats up with the match
+  useEffect(() => { music.play(screen === 'game' && match && match.mode !== 'dojo' && !result ? 'battle' : 'menu'); }, [screen, match, result]);
+  useEffect(() => {
+    whenAudioUnlocked(() => music.resume());
+    const sub = (sn: Snapshot) => {
+      const hot = sn.events?.some((e) => e.id === 'laststand') || (sn.alive <= 4 && sn.phase === 'live');
+      music.intensity(sn.phase !== 'live' ? 0.25 : hot ? 1 : sn.zone && sn.zone.shrinkIn === 0 ? 0.65 : 0.42);
+    };
+    snapSubs.add(sub);
+    return () => { snapSubs.delete(sub); };
+  }, []);
   useEffect(() => {
     const hello = () => {
       setConnected(true);
@@ -106,6 +121,7 @@ export default function App() {
         <Hud onLeave={leaveMatch} />
         {match.mode === 'dojo' && <DojoOverlay kind={dojoKind} onLeave={leaveMatch} />}
         <EmoteWheel profile={profile} />
+        {isTouchDevice() && !result && <TouchControls />}
         {result && <ResultsCard result={result} modeName={MODES[match.mode].name} onBack={leaveMatch} />}
       </div>
     );
@@ -157,7 +173,6 @@ export default function App() {
                   <b>{MODES[m].name}</b><span>{MODES[m].desc}</span>
                 </button>
               ))}
-              <div className="mode disabled"><b>Team Mayhem</b><span>8v8 respawn brawl — coming soon</span></div>
               <div className="row-inline">
                 <span className="eyebrow">Bot difficulty</span>
                 <div className="seg">{(['easy', 'normal', 'hard'] as const).map((d) => <button key={d} className={difficulty === d ? 'active' : ''} onClick={() => setDifficulty(d)}>{d}</button>)}</div>

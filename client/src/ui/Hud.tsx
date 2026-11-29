@@ -1,3 +1,4 @@
+import { TEAM_GOAL, TEAM_NAMES } from '../../../shared/constants';
 import { useEffect, useRef, useState } from 'react';
 import { ABILITIES, MASTERY_VARIANTS, MODES, RARITIES, WEAPONS } from '../../../shared/constants';
 import type { FxEvent, Snapshot } from '../../../shared/types';
@@ -95,8 +96,18 @@ export function Hud({ onLeave }: { onLeave: () => void }) {
 
   return (
     <div className={`hud ${s.stage === 'Dojo' ? 'in-dojo' : ''}`}>
+      {s.teams && (() => {
+        const mine = me?.tm ?? 0;
+        return (
+          <div className="team-score">
+            <div className={`ts t0 ${mine === 0 ? 'mine' : ''}`}><span>{TEAM_NAMES[0]}{mine === 0 ? ' · you' : ''}</span><b>{s.teams[0]}</b></div>
+            <div className="ts-goal">first to {TEAM_GOAL}</div>
+            <div className={`ts t1 ${mine === 1 ? 'mine' : ''}`}><b>{s.teams[1]}</b><span>{TEAM_NAMES[1]}{mine === 1 ? ' · you' : ''}</span></div>
+          </div>
+        );
+      })()}
       <div className="hud-top">
-        <div className="stat"><b>{s.alive}</b><span>alive</span></div>
+        {!s.teams && <div className="stat"><b>{s.alive}</b><span>alive</span></div>}
         <div className="stat time"><b>{s.phase === 'countdown' ? '--:--' : `${mm}:${ss}`}</b><span>{s.phase === 'ended' ? 'match over' : 'time'}</span></div>
         <div className="stat"><b>{me?.k ?? 0}</b><span>elims</span></div>
         {s.zone && <div className="stat wide"><b>{s.zone.shrinkIn > 0 ? `${s.zone.shrinkIn}s` : 'Closing'}</b><span>{s.zone.shrinkIn > 0 ? 'zone shrinks' : 'storm moving'}</span></div>}
@@ -157,7 +168,7 @@ export function Hud({ onLeave }: { onLeave: () => void }) {
       {me && !dead && (
         <div className="hud-bottom">
           <div className="hp">
-            <div className="hp-label"><span>{s.zone === null && s.stage !== 'Dojo' ? 'Knockback shield' : 'Health'}{(me.lv ?? 0) > 0 && s.stage === 'Gear Up' ? ' · Second Wind ready' : ''}</span><b>{me.hp}</b></div>
+            <div className="hp-label"><span>{s.zone === null && s.stage !== 'Dojo' && !s.teams ? 'Knockback shield' : 'Health'}{(me.lv ?? 0) > 0 && s.stage === 'Gear Up' ? ' · Second Wind ready' : ''}</span><b>{me.hp}</b></div>
             <div className="hp-bar">
               <div className="lag" style={{ width: `${lagHp}%` }} />
               <div className={`fill ${me.hp < 30 ? 'low' : ''}`} style={{ width: `${me.hp}%` }} />

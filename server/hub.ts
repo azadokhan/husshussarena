@@ -36,7 +36,7 @@ export function createHub(io: HubIo, db: HubDb) {
   interface Lobby { mode: ModeId; difficulty: Difficulty; entries: { socketId: string }[]; startAt: number }
   const lobbies = new Map<ModeId, Lobby>();
 
-  const MODE_SIZE: Record<ModeId, number> = { royale: MAX_PLAYERS, knockout: 8, dojo: 5 };
+  const MODE_SIZE: Record<ModeId, number> = { royale: MAX_PLAYERS, knockout: 8, dojo: 5, mayhem: 8 };
 
   function cleanName(n: unknown) {
     const s = String(n ?? '').replace(/[^\w\- ]/g, '').trim().slice(0, 16);
@@ -92,9 +92,17 @@ export function createHub(io: HubIo, db: HubDb) {
 
   function startMatch(l: Lobby) {
     lobbies.delete(l.mode);
+    // Team Mayhem: keep parties together, balance the rest
+    const teamOf = new Map<string, number>();
+    if (l.mode === 'mayhem') {
+      const groups = new Map<string, string[]>();
+      for (const e of l.entries) { const k = sessions.get(e.socketId)?.partyCode ?? e.socketId; const g = groups.get(k) ?? []; g.push(e.socketId); groups.set(k, g); }
+      const counts = [0, 0];
+      for (const g of [...groups.values()].sort((a, b) => b.length - a.length)) { const t = counts[0] <= counts[1] ? 0 : 1; for (const id of g) teamOf.set(id, t); counts[t] += g.length; }
+    }
     const humans: HumanEntry[] = l.entries.slice(0, MODE_SIZE[l.mode]).map((e) => {
       const s = sessions.get(e.socketId)!;
-      return { socketId: e.socketId, profileId: s.profile.id, name: s.profile.name, cos: s.profile.cosmetics, abilities: s.abilities, mastery: s.profile.mastery, title: s.profile.title, rank: rankOf(s.profile.rp ?? 0).tier };
+      return { team: teamOf.get(e.socketId), socketId: e.socketId, profileId: s.profile.id, name: s.profile.name, cos: s.profile.cosmetics, abilities: s.abilities, mastery: s.profile.mastery, title: s.profile.title, rank: rankOf(s.profile.rp ?? 0).tier };
     });
     const m = new Match(io, l.mode, humans, MODE_SIZE[l.mode], l.difficulty, onMatchEnd);
     matches.set(m.id, m);

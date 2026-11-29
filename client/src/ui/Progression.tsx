@@ -1,3 +1,4 @@
+import { Podium } from './Podium';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { ContactShadows } from '@react-three/drei';
@@ -212,6 +213,7 @@ export function ResultsCard({ result, modeName, onBack }: { result: MatchResult;
           <div className="eyebrow">{modeName} · results</div>
           <h1 className={result.placement === 1 ? 'win' : ''}>{result.placement === 1 ? 'VICTORY' : `#${result.placement}`}</h1>
           <p>{result.placement === 1 ? 'Last fighter standing.' : <>Winner · <b>{result.winnerName}</b></>}</p>
+          {result.podium && result.podium.length > 0 && <Podium entries={result.podium} />}
           <div className="res-stats">
             {[['Elims', s.kills], ['Damage', s.dmg], ['Best combo', s.maxCombo], ['Finishers', s.finishers], ['Parries', s.parries], ['Perfect dodges', s.perfects], ['Smash hits', s.smashHits], ['Rush hits', s.rushHits]].map(([k, v]) => <div key={k as string}><b>{v as number}</b><span>{k}</span></div>)}
           </div>

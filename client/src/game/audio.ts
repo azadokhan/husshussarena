@@ -8,6 +8,8 @@ let comp: DynamicsCompressorNode | null = null;
 let noiseBuf: AudioBuffer | null = null;
 const L = { x: 0, y: 0, z: 0 };
 let lastPlay = new Map<string, number>();
+let onUnlock: (() => void) | null = null;
+export function whenAudioUnlocked(f: () => void) { onUnlock = f; }
 
 export function initAudio() {
   try {
@@ -24,10 +26,14 @@ export function initAudio() {
       settings.sub((s) => { if (master) master.gain.value = s.volume; });
     }
     if (ctx.state === 'suspended') void ctx.resume();
+    onUnlock?.();
   } catch { ctx = null; }
 }
 
 export function setListener(x: number, y: number, z: number) { L.x = x; L.y = y; L.z = z; }
+export const audioCtx = () => ctx;
+export const audioOut = () => master;
+export const audioNoise = () => noiseBuf;
 
 /** Distance attenuation + simple stereo pan isn't worth the cost; volume falls off over ~45 m. */
 function vol(pos?: { x: number; y: number; z: number }) {

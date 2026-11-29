@@ -425,3 +425,56 @@ nav { overflow-x: auto; }
 .acct { display: flex; gap: 6px; align-items: center; }
 .acct code { flex: 1; font-size: 11px; padding: 7px 9px; border-radius: 8px; background: #F3F6F2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acct input { flex: 1; font: inherit; font-size: 12px; padding: 7px 9px; border-radius: 8px; border: 1.5px solid #E3E8E1; }
+
+/* ---------- podium ---------- */
+.podium { position: relative; margin: 6px 0 10px; border-radius: 16px; background: radial-gradient(ellipse at 50% 85%, #EAF6E1, #F7FAF5 70%); overflow: hidden; }
+.podium-stage { height: 240px; }
+.hud:has(.team-score) .stage-row { display: none; }
+.podium-names { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; padding: 0 8px 10px; text-align: center; }
+.pn { display: flex; flex-direction: column; align-items: center; gap: 1px; }
+.pn i { font-style: normal; font-weight: 900; font-size: 12px; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: #E3E8E1; color: #202720; }
+.pn.p1 i { background: #A8E66A; }
+.pn b { font-size: 13px; font-weight: 800; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn span { font-size: 10px; opacity: .6; }
+.pn.you b { color: #4E8A22; }
+
+/* ---------- Team Mayhem ---------- */
+.team-score { position: absolute; top: 74px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; z-index: 6; }
+.team-score .ts { display: flex; align-items: center; gap: 10px; padding: 6px 14px; border-radius: 14px; font-weight: 800; box-shadow: 0 6px 20px rgba(32,39,32,.15); }
+.team-score .ts b { font-size: 26px; line-height: 1; font-variant-numeric: tabular-nums; }
+.team-score .ts span { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+.team-score .t0 { background: #A8E66A; color: #202720; }
+.team-score .t1 { background: #F3F6F2; color: #202720; }
+.team-score .mine { outline: 3px solid #202720; }
+.team-score .ts-goal { font-size: 10px; font-weight: 800; color: #F3F6F2; background: #202720; padding: 4px 8px; border-radius: 8px; }
+.nametag.ally { background: #A8E66A; color: #202720; }
+.nametag.enemy { background: #202720; color: #F3F6F2; }
+
+/* ---------- phone controls ---------- */
+.touch-layer { position: fixed; inset: 0; z-index: 30; touch-action: none; user-select: none; -webkit-user-select: none; }
+.tc-stick { position: absolute; width: 140px; height: 140px; border-radius: 50%; background: rgba(243,246,242,.22); border: 2px solid rgba(243,246,242,.6); pointer-events: none; }
+.tc-stick.idle { left: 36px; bottom: 120px; opacity: .55; }
+.tc-stick i { position: absolute; left: 45px; top: 45px; width: 50px; height: 50px; border-radius: 50%; background: rgba(168,230,106,.9); box-shadow: 0 4px 14px rgba(32,39,32,.25); }
+.tc-cluster { position: absolute; right: 22px; bottom: 110px; width: 230px; height: 220px; }
+.tc-btn { position: absolute; border-radius: 50%; border: 2px solid rgba(32,39,32,.35); background: rgba(243,246,242,.82); color: #202720; font: 800 12px/1 Inter, system-ui, sans-serif; touch-action: none; box-shadow: 0 4px 14px rgba(32,39,32,.2); }
+.tc-btn.on { background: #A8E66A; transform: scale(.94); }
+.tc-btn.big { width: 92px; height: 92px; right: 0; bottom: 0; background: rgba(168,230,106,.92); font-size: 14px; }
+.tc-btn.heavy { width: 66px; height: 66px; right: 104px; bottom: 6px; }
+.tc-btn.jump { width: 66px; height: 66px; right: 10px; bottom: 104px; }
+.tc-btn.dash { width: 58px; height: 58px; right: 96px; bottom: 86px; }
+.tc-btn.block { width: 58px; height: 58px; right: 168px; bottom: 70px; }
+.tc-small { position: absolute; right: 18px; top: 96px; display: flex; flex-direction: column; gap: 8px; }
+.tc-btn.sm { position: static; width: 54px; height: 40px; border-radius: 12px; font-size: 11px; }
+body.touch-mode .controls-hint, body.touch-mode .lock-hint { display: none !important; }
+body.touch-mode .click-hint { display: none !important; }
+/* phones in landscape: preview + menu side by side, menu scrolls; touch buttons fit short screens */
+@media (max-height: 520px) and (orientation: landscape) {
+  .menu-main { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr); gap: 10px; padding: 10px 12px; overflow: hidden; }
+  .menu-main .side { overflow-y: auto; max-height: 100%; }
+  .preview { min-height: 0; }
+  .topbar nav { display: none; }
+  .tc-cluster { bottom: 14px; right: 14px; transform: scale(.88); transform-origin: right bottom; }
+  .tc-small { top: 64px; right: 66px; flex-direction: row; }
+  .tc-btn.sm { width: 50px; height: 34px; }
+  .tc-stick.idle { bottom: 90px; }
+}

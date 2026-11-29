@@ -247,12 +247,15 @@ export const ABILITIES: Record<AbilityId, AbilityDef> = {
   uppercut: { level: 3, id: 'uppercut', name: 'Uppercut', cooldown: 7, desc: 'Launch an opponent skyward' },
 };
 
-export type ModeId = 'royale' | 'knockout' | 'dojo';
+export type ModeId = 'royale' | 'knockout' | 'dojo' | 'mayhem';
 export const MODES: Record<ModeId, { name: string; desc: string; map: MapId }> = {
   royale: { name: 'Huss Huss Royale', desc: 'Up to 16 fighters. Shrinking zone. Last one standing wins.', map: 'valley' },
   knockout: { name: 'Knockout', desc: 'Small floating arena. Knock everyone off the edge.', map: 'sky' },
   dojo: { name: 'Dojo', desc: 'Train with Master Midori: tutorial, combos and free practice.', map: 'dojo' },
+  mayhem: { name: 'Team Mayhem', desc: '4v4 on the sky arena. Respawns on. First team to 20 knockouts wins.', map: 'sky' },
 };
+export const TEAM_GOAL = 20;
+export const TEAM_NAMES = ['Green', 'Snow'] as const;
 
 export type MapId = 'valley' | 'sky' | 'dojo';
 

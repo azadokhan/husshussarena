@@ -46,10 +46,12 @@ export function EmoteWheel({ profile }: { profile: Profile | null }) {
       const i = Math.round(a / ((Math.PI * 2) / n)) % n;
       if (i !== s.hover) { s.hover = i; setHover(i); }
     };
+    const toggle = () => { const s = st.current; if (s.open) close(false); else { s.open = true; s.hover = -1; cam.frozen = true; setOpen(true); setHover(-1); } };
+    window.addEventListener('hha:emotewheel', toggle);
     window.addEventListener('keydown', kd, true);
     window.addEventListener('keyup', ku, true);
     window.addEventListener('mousemove', mm);
-    return () => { window.removeEventListener('keydown', kd, true); window.removeEventListener('keyup', ku, true); window.removeEventListener('mousemove', mm); cam.frozen = false; };
+    return () => { window.removeEventListener('hha:emotewheel', toggle); window.removeEventListener('keydown', kd, true); window.removeEventListener('keyup', ku, true); window.removeEventListener('mousemove', mm); cam.frozen = false; };
   }, [owned]);
 
   if (!open) return null;
@@ -61,7 +63,7 @@ export function EmoteWheel({ profile }: { profile: Profile | null }) {
           const a = (i / n) * Math.PI * 2;
           return (
             <button key={e.id} className={`ew-slot ${hover === i ? 'on' : ''}`} style={{ left: `calc(50% + ${Math.sin(a) * 150}px)`, top: `calc(50% - ${Math.cos(a) * 150}px)` }}
-              onMouseDown={(ev) => { ev.preventDefault(); socket.emit('emote', e.id); st.current.open = false; cam.frozen = false; setOpen(false); }}>
+              onPointerDown={(ev) => { ev.preventDefault(); ev.stopPropagation(); socket.emit('emote', e.id); st.current.open = false; cam.frozen = false; setOpen(false); }}>
               <i style={{ background: COS_RARITY_COLOR[e.rarity] }} />
               <b>{e.name}</b>
               <kbd>{i + 1}</kbd>

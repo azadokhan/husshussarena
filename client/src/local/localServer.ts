@@ -9,7 +9,7 @@ import { applyMatch, ensureProfile, gateLevel, rankOf, syncUnlocks, titlesFor } 
 import type { Difficulty } from '../../../server/bots';
 
 type Fn = (...a: any[]) => void;
-const SIZE: Record<ModeId, number> = { royale: MAX_PLAYERS, knockout: 8, dojo: 5 };
+const SIZE: Record<ModeId, number> = { royale: MAX_PLAYERS, knockout: 8, dojo: 5, mayhem: 8 };
 const KEY = 'hha_offline_profile';
 
 function load(): Profile {
@@ -86,7 +86,7 @@ export function createLocalSocket() {
         left--;
         if (left > 0) return lobby();
         clearInterval(lobbyTimer); lobbyTimer = undefined;
-        try { const ts = Number(localStorage.getItem('hha_timescale')); Match.timeScale = ts > 0 && ts <= 1 ? ts : 1; } catch { Match.timeScale = 1; }
+        try { const ts = Number(localStorage.getItem('hha_timescale')); Match.timeScale = ts > 0 && ts <= 8 ? ts : 1; } catch { Match.timeScale = 1; }
         match = new Match(fakeIo as never, mode, [{ socketId: SID, profileId: profile.id, name: profile.name, cos: profile.cosmetics, abilities, mastery: profile.mastery, title: profile.title, rank: rankOf(profile.rp ?? 0).tier }], SIZE[mode], diff, onEnd);
         fire('match:start', { matchId: match.id, mode, you: `p_${SID}` });
         match.start();

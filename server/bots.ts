@@ -56,7 +56,7 @@ export function botThink(f: Fighter, m: Match, dt = 1 / 30) {
     for (const o of m.fighters.values()) if (o.alive) aliveN++;
     let best: Fighter | null = null, bd = aliveN <= 4 ? 999 : 32;
     for (const o of m.fighters.values()) {
-      if (o === f || !o.alive || o.role === 'dummy') continue;
+      if (o === f || !o.alive || o.role === 'dummy' || m.sameTeam(f, o)) continue;
       const d = Math.hypot(o.x - f.x, o.z - f.z) + Math.abs(o.y - f.y) * 2;
       if (d < bd) { bd = d; best = o; }
     }

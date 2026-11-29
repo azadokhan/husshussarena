@@ -7,6 +7,10 @@ export const cam = { yaw: 0, pitch: 0.25, sens: 0.0024, frozen: false }; // froz
 const keys = new Set<string>();
 const edges = { jump: false, dash: false, slide: false, light: false, heavy: false, ab1: false, ab2: false, interact: false };
 let lmb = false, rmbHeld = false;
+/** Phone controls: joystick + held buttons (merged with keyboard each frame). */
+export const touch = { mx: 0, mz: 0, sprint: false, block: false, jh: false, hh: false };
+export function touchEdge(k: 'jump' | 'dash' | 'slide' | 'light' | 'heavy' | 'ab1' | 'ab2' | 'interact') { edges[k] = true; if (enabled) send(); }
+export function touchLook(dx: number, dy: number) { const k = cam.sens * settings.get().sens * 1.6; cam.yaw -= dx * k; cam.pitch = Math.max(-0.6, Math.min(1.2, cam.pitch + dy * k)); }
 let seq = 0;
 let enabled = false;
 
@@ -66,15 +70,15 @@ export const isDown = (code: string) => keys.has(code);
 function send() {
   const f: InputFrame = {
     seq: ++seq,
-    mx: (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0),
-    mz: (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0),
+    mx: Math.max(-1, Math.min(1, (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0) + touch.mx)),
+    mz: Math.max(-1, Math.min(1, (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0) + touch.mz)),
     yaw: cam.yaw,
     pitch: cam.pitch * -1 + 0.25, // camera pitch down = looking up-ish; convert to aim pitch (positive = up)
     // Shift: tap = directional dash burst / air dodge, hold = sprint
-    sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'),
-    block: keys.has('KeyR'),
-    jh: keys.has('Space'),
-    hh: rmbHeld,
+    sprint: keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.sprint,
+    block: keys.has('KeyR') || touch.block,
+    jh: keys.has('Space') || touch.jh,
+    hh: rmbHeld || touch.hh,
     ...edges,
   };
   socket.emit('input', f);

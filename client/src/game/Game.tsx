@@ -163,7 +163,7 @@ function PlayerView({ id, name, bot }: { id: string; name: string; bot: boolean 
   return (
     <>
       <Character cos={p.cos} weapon={weapon} rarity={Number(rs)} variant={Number(ms)} get={get} isYou={id === meta.you} showTag />
-      {id !== meta.you && <NameTag name={name} bot={bot} role={p.ro} get={get} />}
+      {id !== meta.you && <NameTag name={name} bot={bot} role={p.ro} get={get} ally={p.tm === undefined ? undefined : p.tm === latest()?.players.find((x) => x.id === meta.you)?.tm} />}
     </>
   );
 }

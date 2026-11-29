@@ -56,6 +56,7 @@ export interface PlayerSnap {
   ti?: string; // title (humans)
   rk?: number; // rank tier index (humans)
   ro?: 'player' | 'bot' | 'master' | 'dummy'; // role (dojo)
+  tm?: number; // team (Team Mayhem)
   em?: string; // emote playing
   et?: number; // seconds into the emote
 }
@@ -97,6 +98,7 @@ export interface Snapshot {
   zone: { x: number; z: number; r: number; next: number; shrinkIn: number } | null;
   fx: FxEvent[];
   pr?: ShotSnap[]; // energy projectiles in flight
+  teams?: [number, number]; // Team Mayhem scores
   ack: number; // last processed input seq for the receiving player
 }
 
@@ -141,7 +143,10 @@ export interface MatchResult {
   mode: ModeId;
   stats: MatchStats;
   progress?: ProgressSummary;
+  podium?: PodiumEntry[];
 }
+
+export interface PodiumEntry { id: string; name: string; cos: Cosmetics; w: WeaponId; bot: boolean; place: number; kills: number }
 
 export interface ChallengeState { id: string; progress: number; done: boolean }
 

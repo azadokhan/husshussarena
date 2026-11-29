@@ -489,7 +489,7 @@ export function Character({ cos, weapon, rarity = 0, variant = 0, get, isYou, sh
   );
 }
 
-export function NameTag({ name, bot, role, get }: { name: string; bot: boolean; role?: string; get: () => RenderPlayer | undefined }) {
+export function NameTag({ name, bot, role, get, ally }: { name: string; bot: boolean; role?: string; get: () => RenderPlayer | undefined; ally?: boolean }) {
   const g = useRef<THREE.Group>(null!);
   const div = useRef<HTMLDivElement>(null);
   useFrame(({ camera }) => {
@@ -503,7 +503,7 @@ export function NameTag({ name, bot, role, get }: { name: string; bot: boolean; 
   return (
     <group ref={g}>
       <Html center zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
-        <div ref={div} className={`nametag ${role === 'master' ? 'master' : ''}`}>{name}{role === 'master' ? <span className="bot-badge">MASTER</span> : role === 'dummy' ? <span className="bot-badge dummy">DUMMY</span> : bot && <span className="bot-badge">BOT</span>}</div>
+        <div ref={div} className={`nametag ${role === 'master' ? 'master' : ''} ${ally === true ? 'ally' : ally === false ? 'enemy' : ''}`}>{name}{role === 'master' ? <span className="bot-badge">MASTER</span> : role === 'dummy' ? <span className="bot-badge dummy">DUMMY</span> : bot && <span className="bot-badge">BOT</span>}</div>
       </Html>
     </group>
   );

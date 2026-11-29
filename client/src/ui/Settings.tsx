@@ -30,6 +30,10 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
           <input type="range" min={0} max={1} step={0.05} value={s.volume} onChange={(e) => settings.set({ volume: Number(e.target.value) })} />
         </div>
         <div className="set-row">
+          <div><b>Music</b><span>{Math.round((s.musicVolume ?? 0.5) * 100)}%</span></div>
+          <input type="range" min={0} max={1} step={0.05} value={s.musicVolume ?? 0.5} onChange={(e) => settings.set({ musicVolume: Number(e.target.value) })} />
+        </div>
+        <div className="set-row">
           <div><b>Camera shake</b><span>Impact shake on heavy hits and slams.</span></div>
           <button className={`toggle ${s.shake ? 'on' : ''}`} onClick={() => settings.set({ shake: !s.shake })} aria-pressed={s.shake}><i /></button>
         </div>

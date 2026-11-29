@@ -1,6 +1,7 @@
 import type { HubIo } from './hub';
 import { BOT_EMOTES, EMOTES, SKIN_LIST, type EmoteId } from '../shared/cosmetics';
 const BOT_SKINS = SKIN_LIST.filter((k) => !k.creator && k.id !== 'none').map((k) => k.id);
+import { TEAM_GOAL, TEAM_NAMES } from '../shared/constants';
 import { ABILITIES, BLOCK_DAMAGE_MUL, BLOCK_KNOCK_MUL, MAX_HP, MODES, MOVE, PARRY_WINDOW, RARITIES, ROYALE_TIME, SIM_RATE, SMASH_FULL, SMASH_MIN, TICK_RATE, WEAPONS, WEAPON_LIST, type AbilityId, type AttackDef, type ModeId, type SmashDef, type WeaponId } from '../shared/constants';
 import { emptyStats, masteryLevel, masteryVariant } from '../shared/progression';
 import { DEMOS, MASTER_NAME, type DemoId, type MasterMode } from '../shared/dojo';
@@ -47,11 +48,12 @@ export interface Fighter extends Body {
   brain: BotBrain | null;
   anim: string; animT: number;
   emote: EmoteId | null; emoteT: number;
+  team: number; // -1 = free-for-all
 }
 
 const emptyInput = (): InputFrame => ({ hh: false, jh: false, seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, sprint: false, block: false, jump: false, dash: false, slide: false, light: false, heavy: false, ab1: false, ab2: false, interact: false });
 
-export interface HumanEntry { socketId: string; profileId: string; name: string; cos: Cosmetics; abilities: [AbilityId, AbilityId]; mastery?: Partial<Record<WeaponId, number>>; title?: string; rank?: number }
+export interface HumanEntry { socketId: string; profileId: string; name: string; cos: Cosmetics; abilities: [AbilityId, AbilityId]; mastery?: Partial<Record<WeaponId, number>>; title?: string; rank?: number; team?: number }
 
 const BOT_NAMES = ['Kaze', 'Mirai', 'Ren', 'Sora', 'Hikari', 'Daichi', 'Yuki', 'Akira', 'Nao', 'Haru', 'Kai', 'Rin', 'Tora', 'Emi', 'Jun', 'Sei'];
 // bots wear brand-palette outfits only
@@ -95,6 +97,8 @@ export class Match {
   weapons: WeaponEnt[] = [];
   shots: { id: number; owner: string; x: number; y: number; z: number; vx: number; vz: number; life: number; dmg: number; kb: number; lift: number; r: number; pierce: boolean; hit: Set<string>; k: 'bolt' | 'wave'; bounced?: boolean }[] = [];
   shotSeq = 0;
+  teams: [number, number] = [0, 0];
+  teamSpawns: [number, number, number][][] = [[], []];
   orbs: OrbSnap[] = [];
   orbSeq = 0;
   areas: ZoneFx[] = [];
@@ -125,13 +129,28 @@ export class Match {
     this.map = MAPS[MODES[mode].map];
     const spawns = [...this.map.spawns].sort(() => Math.random() - 0.5);
     let si = 0;
-    for (const h of humans) { const f = this.addFighter(h.socketId, h.name, false, h.cos, h.abilities, spawns[si++ % spawns.length], h.profileId); f.mastery = h.mastery ?? {}; f.title = h.title; f.rank = h.rank; }
+    const team = mode === 'mayhem';
+    if (team) {
+      // each team starts on its own side of the arena
+      const sorted = [...this.map.spawns].sort((a, b) => a[0] - b[0]);
+      this.teamSpawns = [sorted.slice(0, Math.ceil(sorted.length / 2)), sorted.slice(Math.ceil(sorted.length / 2))];
+    }
+    const counts = [0, 0];
+    const pickTeam = (want?: number) => { const t = want === 0 || want === 1 ? (counts[want] < totalSlots / 2 ? want : 1 - want) : counts[0] <= counts[1] ? 0 : 1; counts[t]++; return t; };
+    const spawnFor = (t: number) => (team ? this.teamSpawns[t][counts[t] % this.teamSpawns[t].length] : spawns[si++ % spawns.length]);
+    for (const h of humans) {
+      const t = team ? pickTeam(h.team) : -1;
+      const f = this.addFighter(h.socketId, h.name, false, h.cos, h.abilities, team ? spawnFor(t) : spawns[si++ % spawns.length], h.profileId);
+      f.mastery = h.mastery ?? {}; f.title = h.title; f.rank = h.rank; f.team = t;
+    }
     let bi = 0;
     while (this.fighters.size < totalSlots) {
       const cos: Cosmetics = { character: bi % 5, hair: (bi * 3) % 5, primary: PALETTE[bi % PALETTE.length], accent: PALETTE[(bi + 3) % PALETTE.length] };
       if (Math.random() < 0.4) cos.skin = BOT_SKINS[Math.floor(Math.random() * BOT_SKINS.length)];
       const abil: [AbilityId, AbilityId] = [ABIL_IDS[bi % 6], ABIL_IDS[(bi + 2) % 6]];
-      this.addFighter(null, `${BOT_NAMES[bi % BOT_NAMES.length]}`, true, cos, abil, spawns[si++ % spawns.length], null);
+      const t = team ? pickTeam() : -1;
+      const bf = this.addFighter(null, `${BOT_NAMES[bi % BOT_NAMES.length]}`, true, cos, abil, team ? spawnFor(t) : spawns[si++ % spawns.length], null);
+      bf.team = t;
       bi++;
     }
     this.placeCounter = this.fighters.size;
@@ -152,7 +171,7 @@ export class Match {
       yaw: Math.atan2(spawn[0], spawn[2]), hp: MAX_HP, weapon: 'fists', state: 'idle', alive: true, jumps: 1, airT: 0, jumpBuf: 0, jumpCut: false, jumped: false, momentumT: 0,
       dashT: 0, dashCd: 0, dashX: 0, dashZ: 0, slideT: 0, stunT: 0, invulnT: 0, attack: null, comboIdx: 0, comboT: 0, queued: null,
       abilities, cd: [0, 0], slamming: false, kills: 0, placement: 0, lastHitBy: null, lastHitT: 0,
-      input: emptyInput(), ack: 0, cos, brain: bot ? newBrain(this.difficulty) : null, anim: '', animT: 0, emote: null, emoteT: 0,
+      input: emptyInput(), ack: 0, cos, brain: bot ? newBrain(this.difficulty) : null, anim: '', animT: 0, emote: null, emoteT: 0, team: -1,
       rarity: 0, mv: 0, mastery: {}, charging: false, charge: 0, chargeFull: false, blockPrev: false, blockStart: -9, counterT: 0, braceT: 0,
       comboOnMe: 0, comboOnMeT: -9, myCombo: 0, myComboT: -9, lives: this.mode === 'royale' ? 1 : 0, respawnT: 0, lastDmgT: -9, stats: emptyStats(), role: bot ? 'bot' : 'player',
     };
@@ -542,7 +561,7 @@ export class Match {
       case 'vortex': {
         if (inActive) {
           for (const t of this.fighters.values()) {
-            if (t === f || !t.alive) continue;
+            if (t === f || !t.alive || this.sameTeam(f, t)) continue;
             const dx = f.x - t.x, dz = f.z - t.z, dd = Math.hypot(dx, dz);
             if (dd < sm.range && dd > 1.2 && Math.abs(t.y - f.y) < 3) { t.vx = (dx / dd) * 16; t.vz = (dz / dd) * 16; t.stunT = Math.max(t.stunT, 0.15); t.charging = false; }
           }
@@ -599,8 +618,9 @@ export class Match {
       const wall = raycast(this.map, p.x, p.y, p.z, p.vx / sp, 0, p.vz / sp, step);
       if (wall !== null) { p.life = 0; this.fx.push({ t: 'shot', x: p.x + (p.vx / sp) * wall, y: p.y, z: p.z + (p.vz / sp) * wall, k: 'impact' }); continue; }
       p.x += p.vx * dt; p.z += p.vz * dt;
+      const shooter = this.fighters.get(p.owner);
       for (const t of this.fighters.values()) {
-        if (!t.alive || p.hit.has(t.id)) continue;
+        if (!t.alive || p.hit.has(t.id) || (shooter && this.sameTeam(shooter, t))) continue;
         if (Math.hypot(t.x - p.x, t.z - p.z) > MOVE.radius + p.r || p.y < t.y - 0.3 || p.y > t.y + 2.2) continue;
         p.hit.add(t.id);
         const dirX = p.vx / sp, dirZ = p.vz / sp;
@@ -630,7 +650,7 @@ export class Match {
     let L = wall ?? len;
     const hits: { t: Fighter; along: number }[] = [];
     for (const t of this.fighters.values()) {
-      if (t === f || !t.alive) continue;
+      if (t === f || !t.alive || this.sameTeam(f, t)) continue;
       const dx = t.x - f.x, dz = t.z - f.z, along = dx * fx + dz * fz;
       if (along < 0 || along > L + MOVE.radius) continue;
       if (Math.abs(dx * fz - dz * fx) > width + MOVE.radius || Math.abs(t.y + 1 - oy) > 1.5) continue;
@@ -656,7 +676,7 @@ export class Match {
   /** Area hit around a fighter. aoe = cannot be blocked or parried (dodge or jump it). */
   private radialHit(f: Fighter, range: number, dmg: number, kb: number, lift: number, hitSet: Set<string>, aoe: boolean) {
     for (const t of this.fighters.values()) {
-      if (t === f || !t.alive || hitSet.has(t.id)) continue;
+      if (t === f || !t.alive || hitSet.has(t.id) || this.sameTeam(f, t)) continue;
       const dx = t.x - f.x, dz = t.z - f.z, d = Math.hypot(dx, dz);
       if (d > range || Math.abs(t.y - f.y) > (aoe ? 1.2 : 2.5)) continue; // airborne fighters dodge ground quakes
       hitSet.add(t.id);
@@ -674,7 +694,7 @@ export class Match {
   private hitCone(f: Fighter, d: AttackDef, hitSet: Set<string>, tag = 'light') {
     const fx = -Math.sin(f.yaw), fz = -Math.cos(f.yaw);
     for (const t of this.fighters.values()) {
-      if (t === f || !t.alive || hitSet.has(t.id)) continue;
+      if (t === f || !t.alive || hitSet.has(t.id) || this.sameTeam(f, t)) continue;
       const dx = t.x - f.x, dz = t.z - f.z, dy = t.y - f.y;
       if (Math.abs(dy) > 1.9) continue;
       const dist = Math.hypot(dx, dz);
@@ -697,8 +717,11 @@ export class Match {
     }
   }
 
+  /** Team Mayhem: allies can't hurt each other. */
+  sameTeam(a: Fighter, b: Fighter) { return a !== b && a.team >= 0 && a.team === b.team; }
+
   applyHit(att: Fighter, vic: Fighter, dmg: number, knock: number, lift: number, dirX: number, dirZ: number, tag = 'light') {
-    if (vic.invulnT > 0 || !vic.alive) return;
+    if (vic.invulnT > 0 || !vic.alive || this.sameTeam(att, vic)) return;
     // Iron Wall counter
     if (vic.braceT > 0) {
       vic.braceT = 0;
@@ -795,6 +818,15 @@ export class Match {
     if (f.weapon !== 'fists' && f.y > this.map.killY + 2) this.weapons.push({ id: ++this.weaponSeq, w: f.weapon, x: f.x, y: Math.max(f.y, 0) + 0.3, z: f.z, r: f.rarity });
     if (this.mode === 'royale' && f.y > this.map.killY + 2) this.orbs.push({ id: ++this.orbSeq, x: f.x + 0.8, y: Math.max(f.y, 0) + 0.6, z: f.z });
     f.weapon = 'fists'; f.rarity = 0;
+    if (this.mode === 'mayhem') {
+      const scorer = killer && killer !== f && !this.sameTeam(killer, f) ? killer.team : 1 - f.team;
+      if (this.phase === 'live') this.teams[scorer]++;
+      const verb2 = how === 'fell' ? 'knocked out' : 'eliminated';
+      this.fx.push({ t: 'elim', x: f.x, y: f.y + 1, z: f.z, a: killer?.id, v: f.id, msg: killer && killer !== f ? `${killer.name} ${verb2} ${f.name}` : `${f.name} fell`, k: `team${scorer}` });
+      f.respawnT = 3;
+      if (this.teams[scorer] >= TEAM_GOAL && this.phase === 'live') this.finish();
+      return;
+    }
     const secondWind = this.mode === 'royale' && f.lives > 0 && this.liveTime < SECOND_WIND_UNTIL && this.phase === 'live';
     const verb = how === 'fell' ? 'knocked out' : 'eliminated';
     const msg = killer && killer !== f ? `${killer.name} ${verb} ${f.name}` : `${f.name} ${how === 'fell' ? 'fell out of the arena' : 'was caught by the zone'}`;
@@ -815,6 +847,12 @@ export class Match {
   }
 
   private respawn(f: Fighter) {
+    if (this.mode === 'mayhem' && f.team >= 0) {
+      const sp = this.teamSpawns[f.team][Math.floor(Math.random() * this.teamSpawns[f.team].length)];
+      Object.assign(f, { alive: true, hp: MAX_HP, x: sp[0], y: sp[1] + 6, z: sp[2], vx: 0, vy: -4, vz: 0, invulnT: 2, stunT: 0, respawnT: 0, state: 'air' as PState, lastDmgT: this.time });
+      this.fx.push({ t: 'respawn', x: f.x, y: sp[1], z: f.z, a: f.id });
+      return;
+    }
     // drop back in somewhere inside the zone, away from everyone
     let best = { x: 0, z: 0 }, bestD = -1;
     for (let i = 0; i < 12; i++) {
@@ -873,18 +911,30 @@ export class Match {
     if (this.phase === 'ended') return;
     this.phase = 'ended';
     this.timer = 8;
-    for (const f of this.fighters.values()) if (!f.alive && f.respawnT > 0) { f.respawnT = 0; f.placement = this.placeCounter--; }
-    const alive = [...this.fighters.values()].filter((x) => x.alive).sort((a, b) => b.hp - a.hp);
-    alive.forEach((f) => { f.placement = this.placeCounter--; });
-    const winner = alive[alive.length - 1] ?? null; // gets placement 1 (last decremented)
-    if (winner?.brain) { winner.brain.emoteHold = 8; winner.attack = null; winner.stunT = 0; this.emote(winner, Math.random() < 0.5 ? 'cheer' : 'dance'); }
+    let winner: Fighter | null = null, teamWin = -1;
+    if (this.mode === 'mayhem') {
+      teamWin = this.teams[0] >= this.teams[1] ? 0 : 1;
+      // winners rank 1..n by eliminations, then the losing team (the podium shows the winning team's top three)
+      const ranked = [...this.fighters.values()].sort((a, b) => Number(b.team === teamWin) - Number(a.team === teamWin) || b.kills - a.kills);
+      ranked.forEach((f, i) => { f.placement = i + 1; });
+      winner = ranked[0] ?? null;
+      for (const f of this.fighters.values()) if (f.brain && f.alive && f.team === teamWin && Math.random() < 0.7) { f.brain.emoteHold = 8; f.attack = null; f.stunT = 0; this.emote(f, Math.random() < 0.5 ? 'cheer' : 'dance'); }
+    } else {
+      for (const f of this.fighters.values()) if (!f.alive && f.respawnT > 0) { f.respawnT = 0; f.placement = this.placeCounter--; }
+      const alive = [...this.fighters.values()].filter((x) => x.alive).sort((a, b) => b.hp - a.hp);
+      alive.forEach((f) => { f.placement = this.placeCounter--; });
+      winner = alive[alive.length - 1] ?? null; // gets placement 1 (last decremented)
+    }
+    if (teamWin < 0 && winner?.brain) { winner.brain.emoteHold = 8; winner.attack = null; winner.stunT = 0; this.emote(winner, Math.random() < 0.5 ? 'cheer' : 'dance'); }
     const results = new Map<string, MatchResult>();
+    const podium = [...this.fighters.values()].filter((x) => x.placement >= 1 && x.placement <= 3).sort((a, b) => a.placement - b.placement)
+      .map((x) => ({ id: x.id, name: x.name, cos: x.cos, w: x.alive ? x.weapon : 'fists' as const, bot: x.bot, place: x.placement, kills: x.kills }));
     for (const f of this.fighters.values()) {
       if (f.bot) continue;
-      const win = f.placement === 1;
+      const win = teamWin >= 0 ? f.team === teamWin : f.placement === 1;
       results.set(f.id, {
-        winnerId: winner?.id ?? null, winnerName: winner?.name ?? 'Nobody', placement: f.placement, total: this.fighters.size, kills: f.kills,
-        xp: 0, coins: 0, mode: this.mode, stats: f.stats,
+        winnerId: winner?.id ?? null, winnerName: teamWin >= 0 ? `Team ${TEAM_NAMES[teamWin]} (${this.teams[teamWin]}-${this.teams[1 - teamWin]})` : winner?.name ?? 'Nobody', placement: teamWin >= 0 ? (win ? 1 : 2) : f.placement, total: this.fighters.size, kills: f.kills,
+        xp: 0, coins: 0, mode: this.mode, stats: f.stats, podium,
       });
       void win;
     }
@@ -1141,7 +1191,7 @@ export class Match {
     return {
       id: f.id, n: f.name, bot: f.bot, x: r2(f.x), y: r2(f.y), z: r2(f.z), vx: r2(f.vx), vy: r2(f.vy), vz: r2(f.vz), yaw: r2(f.yaw), hp: Math.ceil(Math.max(0, f.hp)), w: f.weapon, r: f.rarity, mv: f.mv,
       st: f.alive ? f.state : 'dead', an: f.anim, at: r2(f.animT), k: f.kills, cos: f.cos, cd1: r2(f.cd[0]), cd2: r2(f.cd[1]), ab: f.abilities,
-      ch: f.charging ? r2(Math.min(1, f.charge / SMASH_FULL)) : 0, ct: r2(f.counterT), rs: f.alive ? 0 : Math.ceil(f.respawnT), lv: f.lives, ti: f.title, rk: f.rank, ro: f.role, em: f.emote ?? undefined, et: f.emote ? r2(f.emoteT) : undefined,
+      ch: f.charging ? r2(Math.min(1, f.charge / SMASH_FULL)) : 0, ct: r2(f.counterT), rs: f.alive ? 0 : Math.ceil(f.respawnT), lv: f.lives, ti: f.title, rk: f.rank, ro: f.role, tm: f.team >= 0 ? f.team : undefined, em: f.emote ?? undefined, et: f.emote ? r2(f.emoteT) : undefined,
     };
   }
 
@@ -1153,6 +1203,7 @@ export class Match {
       t: r2(this.time), phase: this.phase, stage: this.stage, timer: Math.max(0, Math.ceil(this.timer)), alive: this.remaining(), players,
       weapons: this.weapons.map(({ id, w, x, y, z, r, fall }) => ({ id, w, x: r2(x), y: r2(y), z: r2(z), r, fall })),
       orbs: this.orbs, areas: this.areas, events,
+      teams: this.mode === 'mayhem' ? this.teams : undefined,
       pr: this.shots.length ? this.shots.map((p) => ({ id: p.id, x: r2(p.x), y: r2(p.y), z: r2(p.z), vx: r2(p.vx), vz: r2(p.vz), k: p.k, o: p.owner })) : undefined,
       zone: this.zone ? { x: r2(this.zone.x), z: r2(this.zone.z), r: r2(this.zone.r), next: this.zone.to, shrinkIn: Math.ceil(this.zoneShrinkIn()) } : null,
       fx: this.fx,
