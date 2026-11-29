@@ -203,7 +203,7 @@ export function Hud({ onLeave }: { onLeave: () => void }) {
         </div>
       )}
       {showSettings && <SettingsPanel onClose={() => setShowSettings(false)} />}
-      <div className="controls-hint">WASD move · Shift sprint/dash · Space jump · Ctrl slide · LMB light (sprinting = rush) · RMB heavy · hold RMB Huss-Smash · R block (just before a hit = parry) · Q/E abilities · F pick up · Tab scores</div>
+      <div className="controls-hint">WASD move · Shift sprint/dash · Space jump · Ctrl slide · LMB light (sprinting = rush) · RMB heavy · hold RMB Huss-Smash · R block (just before a hit = parry) · Q/E abilities · F pick up · hold T emotes · Tab scores</div>
     </div>
   );
 }

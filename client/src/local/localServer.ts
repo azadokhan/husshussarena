@@ -1,10 +1,11 @@
 // In-browser stand-in for the Socket.IO server, used by the standalone (offline) build.
 // It runs the exact same authoritative Match simulation and bot AI as server/, against bots only.
 import { ABILITIES, MAX_PLAYERS, type AbilityId, type ModeId } from '../../../shared/constants';
-import { SHOP } from '../../../shared/shop';
+import { SHOP, FREE_ITEMS } from '../../../shared/shop';
+import { EMOTES, isCreatorName, type EmoteId } from '../../../shared/cosmetics';
 import type { MatchResult, Profile } from '../../../shared/types';
 import { Match } from '../../../server/match';
-import { applyMatch, ensureProfile, rankOf, syncUnlocks, titlesFor } from '../../../shared/progression';
+import { applyMatch, ensureProfile, gateLevel, rankOf, syncUnlocks, titlesFor } from '../../../shared/progression';
 import type { Difficulty } from '../../../server/bots';
 
 type Fn = (...a: any[]) => void;
@@ -16,10 +17,11 @@ function load(): Profile {
   return ensureProfile({
     id: 'local', token: 'local', name: `Fighter${Math.floor(Math.random() * 9000 + 1000)}`, level: 1, xp: 0, coins: 0, wins: 0, kills: 0, matches: 0,
     cosmetics: { character: 0, hair: 0, primary: '#A8E66A', accent: '#F3F6F2' },
-    unlocked: SHOP.filter((s) => s.price === 0 && !s.level).map((s) => s.id),
+    unlocked: FREE_ITEMS(),
   });
 }
 function persist(p: Profile) {
+  p.creator = isCreatorName(p.name) || undefined; // standalone build: the creator is recognised by name
   syncUnlocks(p);
   try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* storage unavailable */ }
 }
@@ -57,6 +59,7 @@ export function createLocalSocket() {
         if (has('hair', c.hair)) profile.cosmetics.hair = c.hair;
         if (has('color', c.primary)) profile.cosmetics.primary = c.primary;
         if (has('color', c.accent)) profile.cosmetics.accent = c.accent;
+        if (typeof c.skin === 'string' && has('skin', c.skin)) profile.cosmetics.skin = c.skin;
       }
       persist(profile); sendProfile();
     },
@@ -71,7 +74,7 @@ export function createLocalSocket() {
     'party:leave': () => {},
     'queue:join': (msg: { mode: ModeId; difficulty: Difficulty; abilities?: [AbilityId, AbilityId] }) => {
       if (match || lobbyTimer) return;
-      if (Array.isArray(msg.abilities) && msg.abilities.every((a) => a in ABILITIES && ABILITIES[a].level <= profile.level) && msg.abilities[0] !== msg.abilities[1]) abilities = msg.abilities;
+      if (Array.isArray(msg.abilities) && msg.abilities.every((a) => a in ABILITIES && ABILITIES[a].level <= gateLevel(profile)) && msg.abilities[0] !== msg.abilities[1]) abilities = msg.abilities;
       const mode = msg.mode, diff = msg.mode === 'dojo' ? 'hard' : msg.difficulty ?? 'normal';
       let left = mode === 'dojo' ? 1 : 3;
       const lobby = () => fire('lobby', {
@@ -91,6 +94,7 @@ export function createLocalSocket() {
     },
     'queue:leave': () => { clearInterval(lobbyTimer); lobbyTimer = undefined; fire('lobby', null); },
     dojo: (msg) => { const f = match?.humanBySocket(SID); if (match && f && match.mode === 'dojo') match.dojoCommand(f, msg); },
+    emote: (id: EmoteId) => { const f = match?.humanBySocket(SID); if (match && f && id in EMOTES && (profile.unlocked.includes(`emote_${id}`) || profile.creator)) match.emote(f, id); },
     input: (inp) => { const f = match?.humanBySocket(SID); if (match && f?.alive) match.applyInput(f, inp); },
     'match:leave': () => { match?.stop(); match = null; },
   };

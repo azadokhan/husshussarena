@@ -28,10 +28,11 @@ export interface BotBrain {
   attackT: number;
   strafeDir: number;
   chargeT: number; parryT: number;
+  emoteHold: number; // stand still and emote (after an elimination)
 }
 
 export function newBrain(diff: Difficulty): BotBrain {
-  return { diff, p: PARAMS[diff], thinkT: Math.random() * 0.3, targetId: null, goal: null, stuckT: 0, detourT: 0, detourX: 0, detourZ: 0, lastX: 0, lastZ: 0, attackT: 0, strafeDir: Math.random() < 0.5 ? 1 : -1, chargeT: 0, parryT: 0 };
+  return { diff, p: PARAMS[diff], thinkT: Math.random() * 0.3, targetId: null, goal: null, stuckT: 0, detourT: 0, detourX: 0, detourZ: 0, lastX: 0, lastZ: 0, attackT: 0, strafeDir: Math.random() < 0.5 ? 1 : -1, chargeT: 0, parryT: 0, emoteHold: 0 };
 }
 
 const yawTo = (dx: number, dz: number) => Math.atan2(-dx, -dz);
@@ -40,6 +41,11 @@ export function botThink(f: Fighter, m: Match, dt = 1 / 30) {
   const b = f.brain!;
   const r30 = dt * 30; // per-tick random chances are tuned for 30 Hz
   const inp = f.input;
+  if (b.emoteHold > 0) {
+    b.emoteHold -= dt;
+    inp.mx = 0; inp.mz = 0; inp.light = inp.heavy = inp.jump = inp.dash = inp.slide = inp.block = inp.ab1 = inp.ab2 = false; inp.hh = false; inp.sprint = false;
+    return;
+  }
   b.thinkT -= dt;
   b.attackT -= dt;
 

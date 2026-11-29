@@ -1,5 +1,8 @@
 // Cosmetic catalog (earned coins only; no gameplay advantage).
-export const SHOP: { id: string; name: string; price: number; kind: 'color' | 'character' | 'hair'; value: string | number; level?: number }[] = [
+import { EMOTE_LIST, SKIN_LIST, type CosRarity } from './cosmetics';
+
+export interface ShopItem { id: string; name: string; price: number; kind: 'color' | 'character' | 'hair' | 'skin' | 'emote'; value: string | number; level?: number; rarity?: CosRarity; creator?: boolean; desc?: string }
+export const SHOP: ShopItem[] = [
   { id: 'char0', name: 'Aoi', price: 0, kind: 'character', value: 0 },
   { id: 'char1', name: 'Takeshi', price: 0, kind: 'character', value: 1 },
   { id: 'char2', name: 'Mika', price: 0, kind: 'character', value: 2, level: 2 },
@@ -18,5 +21,8 @@ export const SHOP: { id: string; name: string; price: number; kind: 'color' | 'c
   { id: 'col_coral', name: 'Coral', price: 80, kind: 'color', value: '#E6896A' },
   { id: 'col_sky', name: 'Sky', price: 100, kind: 'color', value: '#9FD8FF' },
   { id: 'col_lilac', name: 'Lilac', price: 150, kind: 'color', value: '#C59BEB' },
+  ...SKIN_LIST.map((k): ShopItem => ({ id: `skin_${k.id}`, name: k.name, price: k.price, kind: 'skin', value: k.id, rarity: k.rarity, creator: k.creator, desc: k.desc })),
+  ...EMOTE_LIST.map((e): ShopItem => ({ id: `emote_${e.id}`, name: e.name, price: e.price, kind: 'emote', value: e.id, rarity: e.rarity, creator: e.creator })),
 ];
-
+/** Items everyone owns from the start. */
+export const FREE_ITEMS = () => SHOP.filter((s) => s.price === 0 && !s.level && !s.creator).map((s) => s.id);

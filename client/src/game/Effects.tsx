@@ -285,6 +285,18 @@ export function Effects() {
           sfx.breaker(e);
           if (e.a === meta.you) hudBus.emit('callout', { text: 'COMBO BREAKER', big: true });
           break;
+        case 'emote': {
+          const k = e.k ?? '';
+          const confetti = (cols: string[], n: number) => { for (const c of cols) burst({ kind: 'energy', x: e.x, y: e.y + 2, z: e.z, n: Math.round(n / cols.length), color: c, speed: 6, size: 1.1 }); };
+          if (k === 'cheer' || k === 'gg') confetti([PALETTE.green, PALETTE.white], 26);
+          else if (k === 'crown') { confetti(['#FFD36E', PALETTE.white, PALETTE.green], 48); add('ring', 0.7, '#FFD36E', 4, { y: e.y + 0.1 }); add('glow', 0.6, '#FFE3A0', 4, { y: e.y + 1.4 }); if (e.a === meta.you) sfx.event(); }
+          else if (k === 'huss') { add('ring', 0.45, PALETTE.green, 3.2, { y: e.y + 1.2 }); burst({ kind: 'spark', x: e.x, y: e.y + 1.6, z: e.z, n: 14, color: PALETTE.green, speed: 6 }); }
+          else if (k === 'spin') add('ring', 0.4, PALETTE.white, 2.4, { y: e.y + 0.1 });
+          else if (k === 'meditate') add('ring', 0.8, PALETTE.green, 2.8, { y: e.y + 0.1 });
+          else burst({ kind: 'energy', x: e.x, y: e.y + 2, z: e.z, n: 6, color: PALETTE.green, speed: 2 });
+          if (e.a === meta.you && k !== 'crown') sfx.pickup();
+          break;
+        }
         case 'orb':
           add('glow', 0.4, PALETTE.green, 2.4); burst({ kind: 'energy', x: e.x, y: e.y, z: e.z, n: 14, color: PALETTE.green, speed: 4 });
           if (e.a === meta.you) { sfx.orb(); hudBus.emit('toast', '+35 health'); }

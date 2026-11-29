@@ -2,7 +2,7 @@
 // Everything here is cosmetic or bragging rights — power comes only from loot found in the match, so new players are never out-statted.
 import { WEAPONS, type WeaponId } from './constants';
 import type { ChallengeState, MatchStats, Profile, ProgressSummary } from './types';
-import { SHOP } from './shop';
+import { SHOP, FREE_ITEMS } from './shop';
 
 // ---------- levels ----------
 export const xpForLevel = (lv: number) => 300 + 60 * (lv - 1); // xp needed to go from lv to lv+1
@@ -122,10 +122,27 @@ export function ensureProfile(p: Profile) {
 }
 export function syncUnlocks(p: Profile) {
   p.level = levelInfo(p.xp).level;
+  for (const id of FREE_ITEMS()) if (!p.unlocked.includes(id)) p.unlocked.push(id);
   for (const s of SHOP) if (s.level && p.level >= s.level && !p.unlocked.includes(s.id)) p.unlocked.push(s.id);
+  if (p.creator) {
+    // the creator owns everything: every cosmetic, every weapon variant, every ability
+    for (const s of SHOP) if (!p.unlocked.includes(s.id)) p.unlocked.push(s.id);
+    p.mastery ??= {};
+    for (const w of Object.keys(WEAPONS) as WeaponId[]) p.mastery[w] = Math.max(p.mastery[w] ?? 0, MASTERY_XP[5]);
+    if (!p.title || p.title === 'Rookie') p.title = 'Creator';
+  }
 }
+/** Level used for unlock gates (abilities). */
+export const gateLevel = (p: Profile) => (p.creator ? 99 : p.level);
 export function titlesFor(p: Profile) {
   const t = ['Rookie'];
+  if (p.creator) {
+    t.push('Creator');
+    for (const a of ACHIEVEMENTS) t.push(a.title);
+    for (const r of Object.values(SEASON_REWARDS)) if (r.kind === 'title') t.push(r.value);
+    t.push('Legend Duelist');
+    return [...new Set(t)];
+  }
   for (const a of ACHIEVEMENTS) if (p.achievements?.includes(a.id)) t.push(a.title);
   const tier = seasonTier(p.seasonXp ?? 0);
   for (let i = 1; i <= tier; i++) { const r = SEASON_REWARDS[i]; if (r.kind === 'title') t.push(r.value); }

@@ -7,7 +7,8 @@ import { Server, type Socket } from 'socket.io';
 import { ABILITIES, LOBBY_FILL_SECONDS, MAX_PLAYERS, MODES, type AbilityId, type ModeId } from '../shared/constants';
 import type { InputFrame, LobbyState, PartyState, Profile } from '../shared/types';
 import { initDb, loadOrCreate, save, SHOP, topPlayers } from './db';
-import { applyMatch, rankOf, titlesFor } from '../shared/progression';
+import { applyMatch, gateLevel, rankOf, titlesFor } from '../shared/progression';
+import { EMOTES, type EmoteId } from '../shared/cosmetics';
 import { Match, type HumanEntry } from './match';
 import type { Difficulty } from './bots';
 
@@ -152,8 +153,9 @@ io.on('connection', (socket: Socket) => {
       if (has('hair', c.hair)) s.profile.cosmetics.hair = c.hair;
       if (has('color', c.primary)) s.profile.cosmetics.primary = c.primary;
       if (has('color', c.accent)) s.profile.cosmetics.accent = c.accent;
+      if (typeof c.skin === 'string' && has('skin', c.skin)) s.profile.cosmetics.skin = c.skin;
     }
-    if (Array.isArray(msg.abilities) && msg.abilities.every((a) => a in ABILITIES && ABILITIES[a].level <= s.profile.level) && msg.abilities[0] !== msg.abilities[1]) s.abilities = [msg.abilities[0], msg.abilities[1]];
+    if (Array.isArray(msg.abilities) && msg.abilities.every((a) => a in ABILITIES && ABILITIES[a].level <= gateLevel(s.profile)) && msg.abilities[0] !== msg.abilities[1]) s.abilities = [msg.abilities[0], msg.abilities[1]];
     await save(s.profile).catch(() => {});
     socket.emit('profile', s.profile);
   });
@@ -203,7 +205,7 @@ io.on('connection', (socket: Socket) => {
     if (s?.matchId && !matches.has(s.matchId)) s.matchId = null;
     if (!s || s.matchId || !(msg?.mode in MODES)) return;
     const diff: Difficulty = ['easy', 'normal', 'hard'].includes(msg.difficulty) ? msg.difficulty : 'normal';
-    if (Array.isArray(msg.abilities) && msg.abilities.every((a) => a in ABILITIES && ABILITIES[a].level <= s.profile.level) && msg.abilities[0] !== msg.abilities[1]) s.abilities = msg.abilities;
+    if (Array.isArray(msg.abilities) && msg.abilities.every((a) => a in ABILITIES && ABILITIES[a].level <= gateLevel(s.profile)) && msg.abilities[0] !== msg.abilities[1]) s.abilities = msg.abilities;
     if (msg.mode === 'dojo') {
       // private training room: start immediately with just this player (Master + dummies fill the rest)
       removeFromLobbies(socket.id);
@@ -230,6 +232,13 @@ io.on('connection', (socket: Socket) => {
     socket.emit('lobby', null);
   });
 
+  socket.on('emote', (id: string) => {
+    const s = sessions.get(socket.id);
+    if (!s?.matchId) return;
+    const m = matches.get(s.matchId);
+    const f = m?.humanBySocket(socket.id);
+    if (m && f && id in EMOTES && (s.profile.unlocked.includes(`emote_${id}`) || s.profile.creator)) m.emote(f, id as EmoteId);
+  });
   socket.on('input', (inp: InputFrame) => {
     const s = sessions.get(socket.id);
     if (!s?.matchId) return;

@@ -1,4 +1,6 @@
 import type { Server } from 'socket.io';
+import { BOT_EMOTES, EMOTES, SKIN_LIST, type EmoteId } from '../shared/cosmetics';
+const BOT_SKINS = SKIN_LIST.filter((k) => !k.creator && k.id !== 'none').map((k) => k.id);
 import { ABILITIES, BLOCK_DAMAGE_MUL, BLOCK_KNOCK_MUL, MAX_HP, MODES, MOVE, PARRY_WINDOW, RARITIES, ROYALE_TIME, SIM_RATE, SMASH_FULL, SMASH_MIN, TICK_RATE, WEAPONS, WEAPON_LIST, type AbilityId, type AttackDef, type ModeId, type SmashDef, type WeaponId } from '../shared/constants';
 import { emptyStats, masteryLevel, masteryVariant } from '../shared/progression';
 import { DEMOS, MASTER_NAME, type DemoId, type MasterMode } from '../shared/dojo';
@@ -44,6 +46,7 @@ export interface Fighter extends Body {
   cos: Cosmetics;
   brain: BotBrain | null;
   anim: string; animT: number;
+  emote: EmoteId | null; emoteT: number;
 }
 
 const emptyInput = (): InputFrame => ({ hh: false, jh: false, seq: 0, mx: 0, mz: 0, yaw: 0, pitch: 0, sprint: false, block: false, jump: false, dash: false, slide: false, light: false, heavy: false, ab1: false, ab2: false, interact: false });
@@ -124,6 +127,7 @@ export class Match {
     let bi = 0;
     while (this.fighters.size < totalSlots) {
       const cos: Cosmetics = { character: bi % 5, hair: (bi * 3) % 5, primary: PALETTE[bi % PALETTE.length], accent: PALETTE[(bi + 3) % PALETTE.length] };
+      if (Math.random() < 0.4) cos.skin = BOT_SKINS[Math.floor(Math.random() * BOT_SKINS.length)];
       const abil: [AbilityId, AbilityId] = [ABIL_IDS[bi % 6], ABIL_IDS[(bi + 2) % 6]];
       this.addFighter(null, `${BOT_NAMES[bi % BOT_NAMES.length]}`, true, cos, abil, spawns[si++ % spawns.length], null);
       bi++;
@@ -146,7 +150,7 @@ export class Match {
       yaw: Math.atan2(spawn[0], spawn[2]), hp: MAX_HP, weapon: 'fists', state: 'idle', alive: true, jumps: 1, airT: 0, jumpBuf: 0, jumpCut: false, jumped: false, momentumT: 0,
       dashT: 0, dashCd: 0, dashX: 0, dashZ: 0, slideT: 0, stunT: 0, invulnT: 0, attack: null, comboIdx: 0, comboT: 0, queued: null,
       abilities, cd: [0, 0], slamming: false, kills: 0, placement: 0, lastHitBy: null, lastHitT: 0,
-      input: emptyInput(), ack: 0, cos, brain: bot ? newBrain(this.difficulty) : null, anim: '', animT: 0,
+      input: emptyInput(), ack: 0, cos, brain: bot ? newBrain(this.difficulty) : null, anim: '', animT: 0, emote: null, emoteT: 0,
       rarity: 0, mv: 0, mastery: {}, charging: false, charge: 0, chargeFull: false, blockPrev: false, blockStart: -9, counterT: 0, braceT: 0,
       comboOnMe: 0, comboOnMeT: -9, myCombo: 0, myComboT: -9, lives: this.mode === 'royale' ? 1 : 0, respawnT: 0, lastDmgT: -9, stats: emptyStats(), role: bot ? 'bot' : 'player',
     };
@@ -227,8 +231,19 @@ export class Match {
     if (++this.tickN % Math.round(SIM_RATE / TICK_RATE) === 0) { this.broadcast(); this.fx = []; }
   }
 
+  /** Start an emote (cancelled by moving, attacking, jumping or taking a hit). */
+  emote(f: Fighter, id: EmoteId) {
+    if (!f.alive || f.attack || f.charging || f.stunT > 0 || f.state === 'air' || f.state === 'dash' || f.state === 'slide' || f.state === 'stun') return;
+    f.emote = id; f.emoteT = 0;
+    this.fx.push({ t: 'emote', x: f.x, y: f.y, z: f.z, a: f.id, k: id });
+  }
+
   private stepFighter(f: Fighter, dt: number, live: boolean) {
     const inp = f.input;
+    if (f.emote) {
+      f.emoteT += dt;
+      if (Math.abs(inp.mx) > 0.1 || Math.abs(inp.mz) > 0.1 || inp.light || inp.heavy || inp.hh || inp.jump || inp.dash || inp.slide || inp.block || inp.ab1 || inp.ab2 || f.stunT > 0 || f.state === 'air' || f.emoteT > EMOTES[f.emote].dur) f.emote = null;
+    }
     const fwdX = -Math.sin(inp.yaw), fwdZ = -Math.cos(inp.yaw);
     const rightX = Math.cos(inp.yaw), rightZ = -Math.sin(inp.yaw);
     let wx = fwdX * inp.mz + rightX * inp.mx;
@@ -644,6 +659,7 @@ export class Match {
 
   private damage(f: Fighter, amount: number, by: Fighter | null) {
     if (!f.alive) return;
+    f.emote = null; if (f.brain) f.brain.emoteHold = 0;
     f.lastDmgT = this.time;
     if (this.mode === 'knockout') { f.hp = Math.max(0, f.hp - amount); return; } // HP = knockback resistance
     if (this.mode === 'dojo') {
@@ -664,6 +680,8 @@ export class Match {
     f.alive = false; f.hp = 0; f.state = 'dead'; f.attack = null; f.charging = false; f.braceT = 0;
     const killer = byId ? this.fighters.get(byId) : null;
     if (killer && killer !== f) { killer.kills++; killer.stats.kills++; killer.stats.weaponKills[killer.weapon] = (killer.stats.weaponKills[killer.weapon] ?? 0) + 1; }
+    // bots sometimes show off after a takedown
+    if (killer && killer !== f && killer.brain && killer.alive && Math.random() < 0.4) { killer.brain.emoteHold = 2.2; killer.attack = null; this.emote(killer, BOT_EMOTES[Math.floor(Math.random() * BOT_EMOTES.length)]); }
     // drop weapon + a health orb for the victor
     if (f.weapon !== 'fists' && f.y > this.map.killY + 2) this.weapons.push({ id: ++this.weaponSeq, w: f.weapon, x: f.x, y: Math.max(f.y, 0) + 0.3, z: f.z, r: f.rarity });
     if (this.mode === 'royale' && f.y > this.map.killY + 2) this.orbs.push({ id: ++this.orbSeq, x: f.x + 0.8, y: Math.max(f.y, 0) + 0.6, z: f.z });
@@ -750,6 +768,7 @@ export class Match {
     const alive = [...this.fighters.values()].filter((x) => x.alive).sort((a, b) => b.hp - a.hp);
     alive.forEach((f) => { f.placement = this.placeCounter--; });
     const winner = alive[alive.length - 1] ?? null; // gets placement 1 (last decremented)
+    if (winner?.brain) { winner.brain.emoteHold = 8; winner.attack = null; winner.stunT = 0; this.emote(winner, Math.random() < 0.5 ? 'cheer' : 'dance'); }
     const results = new Map<string, MatchResult>();
     for (const f of this.fighters.values()) {
       if (f.bot) continue;
@@ -1013,7 +1032,7 @@ export class Match {
     return {
       id: f.id, n: f.name, bot: f.bot, x: r2(f.x), y: r2(f.y), z: r2(f.z), vx: r2(f.vx), vy: r2(f.vy), vz: r2(f.vz), yaw: r2(f.yaw), hp: Math.ceil(Math.max(0, f.hp)), w: f.weapon, r: f.rarity, mv: f.mv,
       st: f.alive ? f.state : 'dead', an: f.anim, at: r2(f.animT), k: f.kills, cos: f.cos, cd1: r2(f.cd[0]), cd2: r2(f.cd[1]), ab: f.abilities,
-      ch: f.charging ? r2(Math.min(1, f.charge / SMASH_FULL)) : 0, ct: r2(f.counterT), rs: f.alive ? 0 : Math.ceil(f.respawnT), lv: f.lives, ti: f.title, rk: f.rank, ro: f.role,
+      ch: f.charging ? r2(Math.min(1, f.charge / SMASH_FULL)) : 0, ct: r2(f.counterT), rs: f.alive ? 0 : Math.ceil(f.respawnT), lv: f.lives, ti: f.title, rk: f.rank, ro: f.role, em: f.emote ?? undefined, et: f.emote ? r2(f.emoteT) : undefined,
     };
   }
 

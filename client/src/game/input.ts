@@ -3,7 +3,7 @@ import type { InputFrame } from '../../../shared/types';
 import { settings } from './settings';
 
 /** Keyboard/mouse state -> InputFrame sent to the server at a fixed rate. */
-export const cam = { yaw: 0, pitch: 0.25, sens: 0.0024 };
+export const cam = { yaw: 0, pitch: 0.25, sens: 0.0024, frozen: false }; // frozen: emote wheel open
 const keys = new Set<string>();
 const edges = { jump: false, dash: false, slide: false, light: false, heavy: false, ab1: false, ab2: false, interact: false };
 let lmb = false, rmbHeld = false;
@@ -29,14 +29,14 @@ const onKey = (e: KeyboardEvent, down: boolean) => {
 const kd = (e: KeyboardEvent) => onKey(e, true);
 const ku = (e: KeyboardEvent) => onKey(e, false);
 const md = (e: MouseEvent) => {
-  if (!document.pointerLockElement) return;
+  if (!document.pointerLockElement || cam.frozen) return;
   if (e.button === 0) { edges.light = true; lmb = true; }
   if (e.button === 2) { edges.heavy = true; rmbHeld = true; }
   if (enabled) send();
 };
 const mu = (e: MouseEvent) => { if (e.button === 0) lmb = false; if (e.button === 2) { rmbHeld = false; if (enabled) send(); } };
 const mm = (e: MouseEvent) => {
-  if (!document.pointerLockElement) return;
+  if (!document.pointerLockElement || cam.frozen) return;
   const k = cam.sens * settings.get().sens;
   cam.yaw -= e.movementX * k;
   cam.pitch = Math.max(-0.6, Math.min(1.2, cam.pitch + e.movementY * k));

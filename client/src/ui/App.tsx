@@ -10,6 +10,7 @@ import { Character } from '../game/Character';
 import type { RenderPlayer } from '../game/interp';
 import { Hud } from './Hud';
 import { DojoOverlay } from './Dojo';
+import { EmoteWheel } from './EmoteWheel';
 import { LESSONS } from '../../../shared/dojo';
 import { CHARACTER_NAMES, loadAssets, onProgress } from '../game/assets';
 import { initAudio, sfx } from '../game/audio';
@@ -20,7 +21,21 @@ import { GearIcon } from './icons';
 
 type Screen = 'menu' | 'locker' | 'armory' | 'progress' | 'ranks' | 'shop' | 'game';
 const TAB_NAMES: Partial<Record<Screen, string>> = { menu: 'Play', locker: 'Locker', armory: 'Armory', progress: 'Progress', ranks: 'Leaderboard', shop: 'Shop' };
-interface ShopItem { id: string; name: string; price: number; kind: 'color' | 'character' | 'hair'; value: string | number; level?: number }
+import type { ShopItem } from '../../../shared/shop';
+import { COS_RARITY_COLOR, EMOTES, type CosRarity, type EmoteId } from '../../../shared/cosmetics';
+
+// menu preview emote (the Locker's "Try" buttons)
+const previewEmote = { id: '' as string, at: 0 };
+const SKIN_SWATCH: Record<string, string> = {
+  marble: 'linear-gradient(135deg,#F3F6F2 0%,#DADDD8 38%,#202720 40%,#F3F6F2 44%,#E7E9E5 70%,#9AA09A 72%,#F3F6F2 75%)',
+  neon: 'linear-gradient(135deg,#0d120d 0%,#202720 44%,#A8E66A 48%,#202720 52%,#0d120d 80%,#A8E66A 83%,#0d120d 86%)',
+  frost: 'linear-gradient(135deg,#B6E2EE,#F5FDFF 50%,#CDEFF7 70%,#FFFFFF 72%,#BFE6F0)',
+  toxic: 'radial-gradient(circle at 30% 30%,#D6FF8A,#6CB82C 40%,#2E5A10 80%)',
+  holo: 'repeating-linear-gradient(0deg,rgba(255,255,255,.0) 0 3px,rgba(255,255,255,.55) 3px 5px),linear-gradient(135deg,#BDF3C9,#FFFFFF 50%,#9FE0CF)',
+  void: 'radial-gradient(circle at 25% 30%,#fff 0 1px,transparent 2px),radial-gradient(circle at 70% 60%,#fff 0 1px,transparent 2px),radial-gradient(circle at 50% 20%,#A8E66A 0 1px,transparent 2px),radial-gradient(circle at 70% 30%,#24361f,#050806 65%)',
+  prism: 'linear-gradient(135deg,#FF8FA3,#FFD36E,#9BF0A0,#8FD3FF,#C59BEB)',
+  creator: 'linear-gradient(135deg,#FFF8E6,#FFD36E 40%,#FFFFFF 55%,#A8E66A)',
+};
 
 export default function App() {
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -83,6 +98,7 @@ export default function App() {
         <Game mode={match.mode} />
         <Hud onLeave={leaveMatch} />
         {match.mode === 'dojo' && <DojoOverlay kind={dojoKind} onLeave={leaveMatch} />}
+        <EmoteWheel profile={profile} />
         {result && <ResultsCard result={result} modeName={MODES[match.mode].name} onBack={leaveMatch} />}
       </div>
     );
@@ -103,6 +119,7 @@ export default function App() {
         <div className="profile-chip">
           {profile && <RankBadge rp={profile.rp ?? 0} small />}
           <div className="lvl">{level}</div>
+          {profile?.creator && <div className="creator-chip" title="Creator: everything unlocked">CREATOR</div>}
           <div>
             <input className="name-input" defaultValue={profile?.name} key={profile?.name} maxLength={16}
               onBlur={(e) => { socket.emit('profile:update', { name: e.target.value }); localStorage.setItem('hha_name', e.target.value); }} />
@@ -190,6 +207,29 @@ export default function App() {
               <Swatches shop={shop} profile={profile} value={profile.cosmetics.accent} onPick={(c) => updateCos({ accent: c })} />
             </div>
             <div className="panel">
+              <div className="eyebrow">Skin</div>
+              <div className="skin-grid">{shop.filter((i) => i.kind === 'skin' && (!i.creator || profile.unlocked.includes(i.id))).map((i) => {
+                const owned = profile.unlocked.includes(i.id);
+                const active = (profile.cosmetics.skin ?? 'none') === i.value;
+                return (
+                  <button key={i.id} className={`skin-card ${active ? 'active' : ''} ${i.creator ? 'creator' : ''}`} disabled={!owned} title={i.desc} onClick={() => updateCos({ skin: i.value as string })}>
+                    <span className="skin-sw" style={{ background: SKIN_SWATCH[i.value as string] ?? `linear-gradient(135deg, ${profile.cosmetics.primary} 0 55%, ${profile.cosmetics.accent} 55%)` }} />
+                    <b>{i.name}</b>
+                    <em style={{ color: i.rarity === 'Creator' ? '#202720' : undefined }}><i style={{ background: COS_RARITY_COLOR[(i.rarity ?? 'Common') as CosRarity] }} />{owned ? i.rarity : `◆ ${i.price}`}</em>
+                  </button>
+                );
+              })}</div>
+              <div className="eyebrow">Emotes · hold T in a match</div>
+              <div className="emote-grid">{shop.filter((i) => i.kind === 'emote' && (!i.creator || profile.unlocked.includes(i.id))).map((i) => {
+                const owned = profile.unlocked.includes(i.id);
+                return (
+                  <button key={i.id} className="emote-chip" onClick={() => { previewEmote.id = i.value as string; previewEmote.at = performance.now(); }} title="Preview on your fighter">
+                    <i style={{ background: COS_RARITY_COLOR[(i.rarity ?? 'Common') as CosRarity] }} />{i.name}{!owned && <small>◆{i.price}</small>}
+                  </button>
+                );
+              })}</div>
+            </div>
+            <div className="panel">
               <div className="eyebrow">Abilities (Q / E)</div>
               {[0, 1].map((slot) => (
                 <div key={slot} className="row-inline">
@@ -209,11 +249,11 @@ export default function App() {
               <div className="eyebrow">Shop · earned coins only, cosmetic only</div>
               <p className="muted">Coins come from playing: +10 per match, +5 per elimination, +50 for a win. Characters unlock by level.</p>
               <div className="shop-list">
-                {shop.filter((i) => i.price > 0 || i.level).map((i) => {
+                {shop.filter((i) => (i.price > 0 || i.level) && !i.creator).sort((a, b) => (b.kind === 'skin' ? 1 : 0) - (a.kind === 'skin' ? 1 : 0)).map((i) => {
                   const owned = profile.unlocked.includes(i.id);
                   return (
-                    <div key={i.id} className="shop-item">
-                      {i.kind === 'color' ? <span className="sw" style={{ background: i.value as string }} /> : <span className="kind">{i.kind}</span>}
+                    <div key={i.id} className={`shop-item ${i.rarity ? 'rar' : ''}`} style={i.rarity ? { borderLeftColor: COS_RARITY_COLOR[i.rarity as CosRarity] } : undefined}>
+                      {i.kind === 'color' ? <span className="sw" style={{ background: i.value as string }} /> : i.kind === 'skin' ? <span className="sw" style={{ background: SKIN_SWATCH[i.value as string] }} /> : <span className="kind">{i.kind}</span>}
                       <b>{i.name}</b>
                       {owned ? <em>Owned</em> : i.level ? <em>Level {i.level}</em> : (
                         <button className="btn small" disabled={profile.coins < i.price} onClick={() => socket.emit('shop:buy', i.id)}>◆ {i.price}</button>
@@ -267,6 +307,11 @@ function Swatches({ shop, profile, value, onPick }: { shop: ShopItem[]; profile:
 }
 
 function Preview({ cos }: { cos: Cosmetics }) {
+  const get = () => {
+    const e = previewEmote;
+    p.em = e.id && performance.now() - e.at < Math.min(5, EMOTES[e.id as EmoteId]?.dur ?? 2) * 1000 ? e.id : undefined;
+    return p;
+  };
   const p = useMemo<RenderPlayer>(() => ({
     id: 'preview', n: '', bot: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, r: 0, mv: 0, ch: 0, ct: 0, rs: 0, lv: 0, hp: 100, w: 'katana', st: 'idle', an: '', at: 0, k: 0, cos, cd1: 0, cd2: 0, ab: ['shockwave', 'blink'],
     rx: 0, ry: 0, rz: 0, ryaw: Math.PI,
@@ -276,7 +321,7 @@ function Preview({ cos }: { cos: Cosmetics }) {
       <hemisphereLight args={['#FFFFFF', '#B9D9A6', 0.9]} />
       <directionalLight position={[3, 5, 4]} intensity={2.2} castShadow />
       <directionalLight position={[-4, 3, -3]} intensity={0.8} color="#E6F6DA" />
-      <Character key={`${cos.character}-${cos.hair}-${cos.primary}-${cos.accent}`} cos={cos} weapon="katana" get={() => p} isYou showTag={false} preview />
+      <Character key={`${cos.character}-${cos.hair}-${cos.primary}-${cos.accent}-${cos.skin ?? ''}`} cos={cos} weapon="katana" get={get} isYou showTag={false} preview />
       <ContactShadows position={[0, 0, 0]} opacity={0.35} scale={4} blur={2.4} far={2} color="#202720" />
       <OrbitControls target={[0, 1.0, 0]} enablePan={false} enableZoom={false} minPolarAngle={1.1} maxPolarAngle={1.7} />
     </Canvas>

@@ -90,6 +90,7 @@ export interface CharacterInstance {
   handL: THREE.Object3D;
   materials: THREE.MeshToonMaterial[];
   bones: THREE.Bone[];
+  outlines: THREE.Object3D[];
 }
 
 /** Builds one animated fighter instance with palette-remapped toon materials and optional outlines. */
@@ -142,7 +143,7 @@ export function createCharacter(cos: Cosmetics, outline: boolean): CharacterInst
   // outline hull must sit at the same transform as its mesh
   for (const h of outlines) { h.position.set(0, 0, 0); h.rotation.set(0, 0, 0); h.scale.set(1, 1, 1); }
   const mixer = new THREE.AnimationMixer(model);
-  return { root, model, mixer, handR, handL, materials, bones };
+  return { root, model, mixer, handR, handL, materials, bones, outlines };
 }
 
 /** A ghost copy of a character used for dash afterimages (pose copied on spawn). */

@@ -6,6 +6,8 @@ import type { Cosmetics } from '../../../shared/types';
 import { WEAPONS, type AttackDef, type WeaponId } from '../../../shared/constants';
 import { PALETTE, fxTextures, toon } from './materials';
 import { weaponTip, clip, createCharacter, createGhost, createWeapon, type CharacterInstance } from './assets';
+import { applySkin, animateRegalia, bubbleTexture, buildRegalia, SKIN_AURA, skinTime } from './skins';
+import { EMOTES, type EmoteId, type SkinId } from '../../../shared/cosmetics';
 import { fxState, burst } from './fxState';
 import { sfx } from './audio';
 import { latest } from '../net';
@@ -128,7 +130,11 @@ export function Character({ cos, weapon, rarity = 0, variant = 0, get, isYou, sh
   const { scene } = useThree();
   const quality = useQuality();
   const qf = Q(quality);
-  const inst = useMemo<CharacterInstance>(() => createCharacter(cos, qf.outline), [cos.character, cos.primary, cos.accent, qf.outline]); // eslint-disable-line react-hooks/exhaustive-deps
+  const skin = (cos.skin ?? 'none') as SkinId;
+  const inst = useMemo<CharacterInstance>(() => { const i = createCharacter(cos, qf.outline); applySkin(i, skin); return i; }, [cos.character, cos.primary, cos.accent, qf.outline, skin]); // eslint-disable-line react-hooks/exhaustive-deps
+  const regalia = useMemo(() => (skin === 'creator' ? buildRegalia() : null), [skin]);
+  useEffect(() => { if (!regalia) return; inst.root.add(regalia); return () => { regalia.removeFromParent(); }; }, [inst, regalia]);
+  const bubble = useRef<THREE.Sprite>(null!);
   const lean = useRef<THREE.Group>(null!);
   const root = useRef<THREE.Group>(null!);
   const blob = useRef<THREE.Mesh>(null!);
@@ -141,6 +147,7 @@ export function Character({ cos, weapon, rarity = 0, variant = 0, get, isYou, sh
     lx: 0, lz: 0, ly: 0, speed: 0, yawV: 0, lyaw: 0, wasAir: false, airStart: 0, landAt: -9, flipAt: -9, hitN: 0, groundY: 0,
     lastSt: '', deadAt: 0, ghosts: [] as { root: THREE.Group; bones: THREE.Bone[]; mat: THREE.MeshBasicMaterial; t: number }[], ghostT: 0, dustT: 0,
     hitSeen: 0, blockSeen: 0, previewCheer: 0, whooshAt: 0, stepPh: 0, trailT: 0, tumble: 0,
+    emoId: '' as string, emoStart: 0, emoFxT: 0, auraT: 0, bubbleKey: '',
   });
 
   // headwear / accessories
@@ -232,7 +239,24 @@ export function Character({ cos, weapon, rarity = 0, variant = 0, get, isYou, sh
 
     // ---- pick animation ----
     const air = p.st === 'air' || (p.st === 'attack' && p.an === 'air');
-    if (preview) {
+    if (p.em !== s.emoId) { s.emoId = p.em ?? ''; s.emoStart = now; }
+    const emo = p.em && p.st !== 'dead' && p.st !== 'attack' ? (p.em as EmoteId) : null;
+    const et = (now - s.emoStart) / 1000;
+    if (emo) {
+      switch (emo) {
+        case 'wave': play('Spellcast_Shoot', { ts: 0.9, fade: 0.2 }); break;
+        case 'cheer': play('Cheer', { fade: 0.2 }); break;
+        case 'gg': play('Unarmed_Idle', { fade: 0.2 }); break;
+        case 'huss': play('Spellcast_Raise', { loop: false, ts: 1.1, fade: 0.12 }); break;
+        case 'bow': play('Unarmed_Idle', { fade: 0.25 }); break;
+        case 'flex': play('Blocking', { fade: 0.15 }); break;
+        case 'spin': play('Unarmed_Idle', { fade: 0.1 }); break;
+        case 'dance': play(Math.floor(et / 1.4) % 2 ? 'Cheer' : 'Running_B', { ts: 0.85, fade: 0.25 }); break;
+        case 'nap': play('Death_B', { loop: false, ts: 0.6, fade: 0.35 }); break;
+        case 'meditate': play('Unarmed_Idle', { ts: 0.5, fade: 0.4 }); break;
+        case 'crown': play(et < 1.1 ? 'Spellcast_Raise' : 'Cheer', { loop: et >= 1.1, fade: 0.2 }); break;
+      }
+    } else if (preview) {
       if (s.previewCheer === 0) s.previewCheer = now;
       if ((now - s.previewCheer) / 1000 < 2.2 && s.cur !== 'Cheer') play('Cheer', { loop: false, fade: 0.3 });
       else if ((now - s.previewCheer) / 1000 >= 2.2) play(isTwoHanded(weapon) ? '2H_Melee_Idle' : 'Idle', { fade: 0.4 });
@@ -325,6 +349,29 @@ export function Character({ cos, weapon, rarity = 0, variant = 0, get, isYou, sh
       s.trailT -= dt;
       if (s.trailT <= 0 && !preview) { s.trailT = 0.035; burst({ kind: 'dust', x: p.rx, y: p.ry + 0.6, z: p.rz, n: 2, speed: 0.6, size: 0.8 }); }
     } else s.tumble = 0;
+    if (emo) {
+      switch (emo) {
+        case 'bow': px = -0.5 * Math.sin(Math.min(1, et / 1.8) * Math.PI); break;
+        case 'gg': px = -Math.abs(Math.sin(et * 5)) * 0.14; break;
+        case 'wave': pz = Math.sin(et * 7) * 0.1; break;
+        case 'spin': ry = Math.max(0, 14 * et - 3.2 * et * et); break;
+        case 'dance': py = Math.abs(Math.sin(et * 6)) * 0.16; pz = Math.sin(et * 3) * 0.2; ry = Math.sin(et * 1.5) * 0.7; break;
+        case 'flex': py = Math.sin(et * 10) * 0.025; break;
+        case 'meditate': py = Math.min(0.6, et * 0.5) + Math.sin(et * 1.6) * 0.08; ry = et * 0.4; break;
+        case 'huss': px = et < 0.3 ? 0.18 : -0.14; break;
+        case 'crown': py = et > 1.1 ? Math.min(0.45, (et - 1.1) * 0.7) : 0; break;
+      }
+      // continuous emote particles
+      s.emoFxT -= dt;
+      if (s.emoFxT <= 0 && !preview) {
+        const pos = { x: p.rx, y: p.ry, z: p.rz };
+        if (emo === 'dance') { s.emoFxT = 0.4; burst({ kind: 'energy', ...pos, y: p.ry + 2.1, n: 2, color: Math.random() < 0.5 ? PALETTE.green : PALETTE.white, speed: 2, size: 1.2 }); }
+        else if (emo === 'spin') { s.emoFxT = 0.06; burst({ kind: 'dust', ...pos, y: p.ry + 0.1, n: 3, speed: 3 }); }
+        else if (emo === 'meditate') { s.emoFxT = 0.08; const a = et * 5; burst({ kind: 'energy', x: p.rx + Math.cos(a) * 0.9, y: p.ry + 0.3 + py, z: p.rz + Math.sin(a) * 0.9, n: 1, color: PALETTE.green, speed: 0.6, size: 1.1 }); }
+        else if (emo === 'flex') { s.emoFxT = 0.2; burst({ kind: 'spark', ...pos, y: p.ry + 1.3, n: 2, color: PALETTE.white, speed: 3 }); }
+        else s.emoFxT = 0.5;
+      }
+    }
     const ft = (now - s.flipAt) / 1000;
     if (ft < 0.45 && air) { if (p.an === 'flip') px = -(ft / 0.45) * Math.PI * 2; else ry = (ft / 0.45) * Math.PI * 2; }
     if (p.st === 'dead' && now - s.deadAt > 2600) { const k = Math.min(1, (now - s.deadAt - 2600) / 500); L.scale.setScalar(1 - k * 0.999); } else L.scale.setScalar(1);
@@ -378,6 +425,31 @@ export function Character({ cos, weapon, rarity = 0, variant = 0, get, isYou, sh
       inst.handR.getWorldPosition(tmpA);
       burst({ kind: 'energy', x: tmpA.x, y: tmpA.y + 0.3, z: tmpA.z, n: 1, color: variant >= 3 ? PALETTE.green : PALETTE.white, speed: 0.8, size: 0.7 });
     }
+    // skin aura + Founder regalia
+    skinTime.value = (now / 1000) % 3600;
+    if (regalia) { animateRegalia(regalia, now / 1000); regalia.visible = p.st !== 'dead'; }
+    const aura = SKIN_AURA[skin];
+    if (aura && p.st !== 'dead' && qf.particles > 0 && !preview) {
+      const camD = (_.camera as THREE.Camera).position.distanceTo(root.current.position);
+      const rate = (s.speed > 1.5 ? aura.moving : aura.idle) * (preview ? 0.6 : 1) * qf.particles;
+      s.auraT -= dt * rate;
+      if (camD < 32 && s.auraT <= 0) {
+        s.auraT = 1;
+        const a = Math.random() * Math.PI * 2, r = 0.25 + Math.random() * 0.3;
+        burst({ kind: aura.kind, x: p.rx + Math.cos(a) * r, y: p.ry + (aura.feet ? 0.08 : 0.25 + Math.random() * 1.5), z: p.rz + Math.sin(a) * r, n: 1, color: aura.colors[Math.floor(Math.random() * aura.colors.length)], speed: aura.speed, size: aura.size });
+      }
+    }
+    if (bubble.current) {
+      const def = emo ? EMOTES[emo] : null;
+      const show = !!def && (def.loop ? et % 3 < 1.6 : et < 1.8);
+      bubble.current.visible = show;
+      if (show && def) {
+        if (s.bubbleKey !== def.bubble) { s.bubbleKey = def.bubble; (bubble.current.material as THREE.SpriteMaterial).map = bubbleTexture(def.bubble); (bubble.current.material as THREE.SpriteMaterial).needsUpdate = true; }
+        const pop = Math.min(1, (def.loop ? et % 3 : et) / 0.15);
+        bubble.current.scale.set(1.15 * pop, 0.5 * pop, 1);
+        bubble.current.position.y = 2.5 + (regalia ? 0.35 : 0) + L.position.y + Math.sin(now / 300) * 0.03;
+      }
+    }
     // blob shadow + hp bar
     if (blob.current) { blob.current.position.set(0, s.groundY - p.ry + 0.03, 0); const h = Math.max(0, p.ry - s.groundY); blob.current.scale.setScalar(Math.max(0.3, 1 - h * 0.12)); blob.current.visible = p.st !== 'dead'; }
     if (hpBar.current) { hpBar.current.scale.x = Math.max(0.001, p.hp / 100); hpBar.current.position.x = -(1 - p.hp / 100) * 0.45; }
@@ -390,6 +462,9 @@ export function Character({ cos, weapon, rarity = 0, variant = 0, get, isYou, sh
     <>
       <group ref={root}>
         <group ref={lean}><primitive object={inst.root} /></group>
+        <sprite ref={bubble} visible={false} position={[0, 2.5, 0]}>
+          <spriteMaterial transparent depthWrite={false} toneMapped={false} />
+        </sprite>
         <mesh ref={chargeRing} rotation={[-Math.PI / 2, 0, 0]} visible={false}>
           <ringGeometry args={[0.55, 0.62, 48]} />
           <meshBasicMaterial color={PALETTE.green} transparent depthWrite={false} toneMapped={false} />

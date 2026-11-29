@@ -5,6 +5,7 @@ export interface Cosmetics {
   hair: number;
   primary: string;
   accent: string;
+  skin?: string; // SkinId
 }
 
 export interface InputFrame {
@@ -55,6 +56,8 @@ export interface PlayerSnap {
   ti?: string; // title (humans)
   rk?: number; // rank tier index (humans)
   ro?: 'player' | 'bot' | 'master' | 'dummy'; // role (dojo)
+  em?: string; // emote playing
+  et?: number; // seconds into the emote
 }
 
 export interface WeaponSnap { id: number; w: WeaponId; x: number; y: number; z: number; r: number; fall?: boolean }
@@ -62,7 +65,7 @@ export interface OrbSnap { id: number; x: number; y: number; z: number }
 export interface ZoneFx { kind: 'springs'; x: number; z: number; r: number }
 
 export type FxType = 'hit' | 'block' | 'elim' | 'shockwave' | 'blink' | 'slam' | 'tornado' | 'uppercut' | 'grapple' | 'pickup' | 'pad'
-  | 'parry' | 'perfect' | 'finisher' | 'smash' | 'rush' | 'breaker' | 'orb' | 'respawn' | 'event' | 'charge' | 'supply';
+  | 'parry' | 'perfect' | 'finisher' | 'smash' | 'rush' | 'breaker' | 'orb' | 'respawn' | 'event' | 'charge' | 'supply' | 'emote';
 
 export interface FxEvent {
   t: FxType;
@@ -160,6 +163,7 @@ export interface Profile {
   daily?: { key: string; items: ChallengeState[] };
   weekly?: { key: string; items: ChallengeState[] };
   bestCombo?: number;
+  creator?: boolean; // the game's creator: everything unlocked
 }
 
 export interface PartyState { code: string; leader: string; members: { id: string; name: string; ready: boolean }[] }
