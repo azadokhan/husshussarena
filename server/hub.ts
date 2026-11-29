@@ -33,7 +33,8 @@ export function createHub(io: HubIo, db: HubDb) {
   const sessions = new Map<string, Session>(); // socket.id -> session
   const matches = new Map<string, Match>();
   const parties = new Map<string, { code: string; leader: string; members: string[] }>(); // members = socket ids
-  interface Lobby { mode: ModeId; difficulty: Difficulty; entries: { socketId: string }[]; startAt: number }
+  // `left` counts down with the lobby loop itself (not the wall clock, which can stall on Cloudflare)
+  interface Lobby { mode: ModeId; difficulty: Difficulty; entries: { socketId: string }[]; left: number }
   const lobbies = new Map<ModeId, Lobby>();
 
   const MODE_SIZE: Record<ModeId, number> = { royale: MAX_PLAYERS, knockout: 8, dojo: 5, mayhem: 8 };
@@ -77,16 +78,17 @@ export function createHub(io: HubIo, db: HubDb) {
     const slots = l.entries.map((e) => ({ id: e.socketId, name: sessions.get(e.socketId)?.profile.name ?? '?', bot: false, ready: true }));
     const total = MODE_SIZE[l.mode];
     for (let i = slots.length; i < total; i++) slots.push({ id: `bot${i}`, name: 'AI Bot', bot: true, ready: true });
-    return { mode: l.mode, slots, startsIn: Math.max(0, Math.ceil((l.startAt - Date.now()) / 1000)) };
+    return { mode: l.mode, slots, startsIn: Math.max(0, Math.ceil(l.left)) };
   }
 
   setInterval(() => {
     for (const [mode, l] of lobbies) {
       l.entries = l.entries.filter((e) => io.sockets.sockets.has(e.socketId));
       if (!l.entries.length) { lobbies.delete(mode); continue; }
+      l.left -= 0.5;
       const st = lobbyState(l);
       for (const e of l.entries) io.to(e.socketId).emit('lobby', st);
-      if (Date.now() >= l.startAt || l.entries.length >= MODE_SIZE[mode]) startMatch(l);
+      if (l.left <= 0 || l.entries.length >= MODE_SIZE[mode]) startMatch(l);
     }
   }, 500);
 
@@ -228,7 +230,7 @@ export function createHub(io: HubIo, db: HubDb) {
       if (msg.mode === 'dojo') {
         // private training room: start immediately with just this player (Master + dummies fill the rest)
         removeFromLobbies(socket.id);
-        startMatch({ mode: 'dojo', difficulty: 'hard', entries: [{ socketId: socket.id }], startAt: Date.now() });
+        startMatch({ mode: 'dojo', difficulty: 'hard', entries: [{ socketId: socket.id }], left: 0 });
         return;
       }
       let group = [socket.id];
@@ -241,7 +243,7 @@ export function createHub(io: HubIo, db: HubDb) {
       let l = lobbies.get(msg.mode);
       if (!l || l.entries.length + group.length > MODE_SIZE[msg.mode]) {
         if (l) startMatch(l);
-        l = { mode: msg.mode, difficulty: diff, entries: [], startAt: Date.now() + LOBBY_FILL_SECONDS * 1000 };
+        l = { mode: msg.mode, difficulty: diff, entries: [], left: LOBBY_FILL_SECONDS };
         lobbies.set(msg.mode, l);
       }
       for (const id of group) { removeFromLobbies(id); l.entries.push({ socketId: id }); io.to(id).emit('lobby', lobbyState(l)); }
@@ -300,7 +302,8 @@ export function createHub(io: HubIo, db: HubDb) {
 
   // presence: tell everyone how many are online every few seconds
   setInterval(() => {
-    const st = { online: sessions.size, matches: matches.size };
+    const live = [...matches.values()].filter((m) => m.interval && m.mode !== 'dojo');
+    const st = { online: sessions.size, matches: matches.size, tps: live.length ? Math.round(live.reduce((s, m) => s + m.tps, 0) / live.length) : 0 };
     for (const id of sessions.keys()) io.to(id).emit('stats', st);
   }, 4000);
 

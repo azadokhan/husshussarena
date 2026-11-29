@@ -7,7 +7,7 @@ import type { MapDef } from '../../../shared/maps';
 import type { FxEvent, Snapshot } from '../../../shared/types';
 import { raycast } from '../../../server/physics';
 import { meta, snapSubs, snaps } from '../net';
-import { view } from './interp';
+import { playback, view } from './interp';
 import { addTrauma, burst } from './fxState';
 import { PALETTE, fxTextures } from './materials';
 import { Q, settings } from './settings';
@@ -214,7 +214,8 @@ export function EnergyFx({ map }: { map: MapDef }) {
     const snap = snaps.length ? snaps[snaps.length - 1] : null;
     let nb = 0, nw = 0;
     if (snap?.s.pr) {
-      const age = Math.min(0.15, Math.max(0, (now - snap.at) / 1000 - 0.07));
+      // same timeline as the fighters: server time being drawn right now, relative to this snapshot
+      const age = Math.min(0.25, Math.max(-0.25, now / 1000 - playback.offset - playback.delay - snap.s.t));
       for (const p of snap.s.pr) {
         const x = p.x + p.vx * age, z = p.z + p.vz * age;
         const yaw = Math.atan2(p.vx, p.vz);

@@ -97,6 +97,9 @@ export class Match {
   weapons: WeaponEnt[] = [];
   shots: { id: number; owner: string; x: number; y: number; z: number; vx: number; vz: number; life: number; dmg: number; kb: number; lift: number; r: number; pierce: boolean; hit: Set<string>; k: 'bolt' | 'wave'; bounced?: boolean }[] = [];
   shotSeq = 0;
+  tps = SIM_RATE; // measured server tick rate
+  private snapSeq = 0;
+  private fullSent = new Map<string, number>(); // socketId -> snapSeq of the last full snapshot
   teams: [number, number] = [0, 0];
   teamSpawns: [number, number, number][][] = [[], []];
   orbs: OrbSnap[] = [];
@@ -182,16 +185,30 @@ export class Match {
 
   start() {
     for (const f of this.fighters.values()) if (f.socketId) this.io.sockets.sockets.get(f.socketId)?.join(this.id);
-    // fixed-step accumulator: if the timer is starved (slow machine, busy tab) the sim catches up instead of running in slow motion
+    // One fixed step per timer callback, plus catch-up when callbacks were late.
+    // Never trust the clock alone: on Cloudflare, Date.now()/performance.now() only advance after I/O,
+    // so a pure wall-clock accumulator advances the game in bursts there (the "freezes every 2 s" bug).
+    const step = 1 / SIM_RATE, stepMs = 1000 / SIM_RATE;
+    const t0 = Date.now();
+    let ticks = 0, diagAt = t0, diagTicks = 0;
     let last = performance.now(), acc = 0;
-    const step = 1 / SIM_RATE;
     this.interval = setInterval(() => {
-      const now = performance.now();
-      acc += Math.min(0.25, (now - last) / 1000) * Match.timeScale; last = now;
-      let n = 0;
-      while (acc >= step && n++ < 15) { this.tick(step); acc -= step; }
-      if (n >= 15) acc = 0;
-    }, 1000 / SIM_RATE);
+      if (Match.timeScale !== 1) {
+        // offline photo/debug speed control (browser clock is real here)
+        const now = performance.now();
+        acc += Math.min(0.25, (now - last) / 1000) * Match.timeScale; last = now;
+        let k = 0;
+        while (acc >= step && k++ < 30) { this.tick(step); acc -= step; }
+        if (k >= 30) acc = 0;
+        return;
+      }
+      const now = Date.now();
+      const due = Math.floor((now - t0) / stepMs);
+      if (due - ticks > 45) ticks = due - 4; // long stall: drop the backlog instead of fast-forwarding
+      let n = Math.max(1, Math.min(4, due - ticks));
+      while (n-- > 0) { this.tick(step); ticks++; diagTicks++; }
+      if (now - diagAt >= 2000) { this.tps = Math.round((diagTicks * 1000) / (now - diagAt)); diagAt = now; diagTicks = 0; }
+    }, stepMs);
   }
 
   stop() { if (this.interval) clearInterval(this.interval); this.interval = null; }
@@ -1200,7 +1217,7 @@ export class Match {
     const events: ActiveEvent[] = this.active.map((e) => ({ id: e.id, name: e.name, left: Math.ceil(e.until - this.liveTime) }));
     if (this.lastStand) events.unshift({ id: 'laststand', name: this.stage, left: 0 });
     const base: Omit<Snapshot, 'ack'> = {
-      t: r2(this.time), phase: this.phase, stage: this.stage, timer: Math.max(0, Math.ceil(this.timer)), alive: this.remaining(), players,
+      t: Math.round(this.time * 1000) / 1000, phase: this.phase, stage: this.stage, timer: Math.max(0, Math.ceil(this.timer)), alive: this.remaining(), players,
       weapons: this.weapons.map(({ id, w, x, y, z, r, fall }) => ({ id, w, x: r2(x), y: r2(y), z: r2(z), r, fall })),
       orbs: this.orbs, areas: this.areas, events,
       teams: this.mode === 'mayhem' ? this.teams : undefined,
@@ -1208,13 +1225,22 @@ export class Match {
       zone: this.zone ? { x: r2(this.zone.x), z: r2(this.zone.z), r: r2(this.zone.r), next: this.zone.to, shrinkIn: Math.ceil(this.zoneShrinkIn()) } : null,
       fx: this.fx,
     };
+    // names/outfits/abilities rarely change: send them in a full snapshot once a second (and to new
+    // sockets right away); the snapshots in between are much smaller
+    this.snapSeq++;
+    let lite: PlayerSnap[] | null = null;
     for (const f of this.fighters.values()) {
       if (f.bot || !f.socketId || !f.connected) continue;
-      this.io.to(f.socketId).emit('snap', { ...base, ack: f.ack });
+      const lastFull = this.fullSent.get(f.socketId);
+      const full = lastFull === undefined || this.snapSeq - lastFull >= 30;
+      if (full) { this.fullSent.set(f.socketId, this.snapSeq); this.io.to(f.socketId).emit('snap', { ...base, ack: f.ack }); continue; }
+      lite ??= players.map((p) => { const q = { ...p } as Partial<PlayerSnap>; for (const k of STATIC_KEYS) delete q[k]; return q as PlayerSnap; });
+      this.io.to(f.socketId).emit('snap', { ...base, players: lite, ack: f.ack });
     }
   }
 }
 
+const STATIC_KEYS = ['n', 'bot', 'cos', 'ab', 'ti', 'rk', 'ro', 'tm'] as const;
 function r2(n: number) { return Math.round(n * 100) / 100; }
 function lerpAngle(a: number, b: number, t: number) {
   let d = b - a;

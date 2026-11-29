@@ -11,6 +11,7 @@ import type { RenderPlayer } from '../game/interp';
 import { Hud } from './Hud';
 import { DojoOverlay } from './Dojo';
 import { EmoteWheel } from './EmoteWheel';
+import { DebugOverlay } from './DebugOverlay';
 import { TouchControls, isTouchDevice } from './TouchControls';
 import { LESSONS } from '../../../shared/dojo';
 import { CHARACTER_NAMES, loadAssets, onProgress } from '../game/assets';
@@ -122,6 +123,7 @@ export default function App() {
         {match.mode === 'dojo' && <DojoOverlay kind={dojoKind} onLeave={leaveMatch} />}
         <EmoteWheel profile={profile} />
         {isTouchDevice() && !result && <TouchControls />}
+        <DebugOverlay />
         {result && <ResultsCard result={result} modeName={MODES[match.mode].name} onBack={leaveMatch} />}
       </div>
     );
@@ -132,6 +134,7 @@ export default function App() {
 
   return (
     <div className="menu-root" onPointerDown={() => initAudio()}>
+      <DebugOverlay />
       <header className="topbar">
         <div className="logo">HUSSS HUSS<span>ARENA</span></div>
         <nav>

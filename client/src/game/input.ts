@@ -1,4 +1,4 @@
-import { socket } from '../net';
+import { netDiag, socket } from '../net';
 import type { InputFrame } from '../../../shared/types';
 import { settings } from './settings';
 
@@ -81,6 +81,8 @@ function send() {
     hh: rmbHeld || touch.hh,
     ...edges,
   };
+  netDiag.sentAt.set(f.seq, performance.now());
+  if (netDiag.sentAt.size > 120) netDiag.sentAt.delete(f.seq - 120);
   socket.emit('input', f);
   for (const k in edges) (edges as Record<string, boolean>)[k] = false;
 }
