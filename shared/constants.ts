@@ -217,13 +217,14 @@ export const ABILITIES: Record<AbilityId, AbilityDef> = {
   uppercut: { level: 3, id: 'uppercut', name: 'Uppercut', cooldown: 7, desc: 'Launch an opponent skyward' },
 };
 
-export type ModeId = 'royale' | 'knockout';
+export type ModeId = 'royale' | 'knockout' | 'dojo';
 export const MODES: Record<ModeId, { name: string; desc: string; map: MapId }> = {
   royale: { name: 'Huss Huss Royale', desc: 'Up to 16 fighters. Shrinking zone. Last one standing wins.', map: 'valley' },
   knockout: { name: 'Knockout', desc: 'Small floating arena. Knock everyone off the edge.', map: 'sky' },
+  dojo: { name: 'Dojo', desc: 'Train with Master Midori: tutorial, combos and free practice.', map: 'dojo' },
 };
 
-export type MapId = 'valley' | 'sky';
+export type MapId = 'valley' | 'sky' | 'dojo';
 
 export const MOVE = {
   walk: 6.5,

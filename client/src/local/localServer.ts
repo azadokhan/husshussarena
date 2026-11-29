@@ -8,7 +8,7 @@ import { applyMatch, ensureProfile, rankOf, syncUnlocks, titlesFor } from '../..
 import type { Difficulty } from '../../../server/bots';
 
 type Fn = (...a: any[]) => void;
-const SIZE: Record<ModeId, number> = { royale: MAX_PLAYERS, knockout: 8 };
+const SIZE: Record<ModeId, number> = { royale: MAX_PLAYERS, knockout: 8, dojo: 5 };
 const KEY = 'hha_offline_profile';
 
 function load(): Profile {
@@ -72,8 +72,8 @@ export function createLocalSocket() {
     'queue:join': (msg: { mode: ModeId; difficulty: Difficulty; abilities?: [AbilityId, AbilityId] }) => {
       if (match || lobbyTimer) return;
       if (Array.isArray(msg.abilities) && msg.abilities.every((a) => a in ABILITIES && ABILITIES[a].level <= profile.level) && msg.abilities[0] !== msg.abilities[1]) abilities = msg.abilities;
-      const mode = msg.mode, diff = msg.difficulty ?? 'normal';
-      let left = 3;
+      const mode = msg.mode, diff = msg.mode === 'dojo' ? 'hard' : msg.difficulty ?? 'normal';
+      let left = mode === 'dojo' ? 1 : 3;
       const lobby = () => fire('lobby', {
         mode, startsIn: left,
         slots: Array.from({ length: SIZE[mode] }, (_, i) => (i === 0 ? { id: SID, name: profile.name, bot: false, ready: true } : { id: `b${i}`, name: 'AI Bot', bot: true, ready: true })),
@@ -83,12 +83,14 @@ export function createLocalSocket() {
         left--;
         if (left > 0) return lobby();
         clearInterval(lobbyTimer); lobbyTimer = undefined;
+        try { const ts = Number(localStorage.getItem('hha_timescale')); Match.timeScale = ts > 0 && ts <= 1 ? ts : 1; } catch { Match.timeScale = 1; }
         match = new Match(fakeIo as never, mode, [{ socketId: SID, profileId: profile.id, name: profile.name, cos: profile.cosmetics, abilities, mastery: profile.mastery, title: profile.title, rank: rankOf(profile.rp ?? 0).tier }], SIZE[mode], diff, onEnd);
         fire('match:start', { matchId: match.id, mode, you: `p_${SID}` });
         match.start();
       }, 1000);
     },
     'queue:leave': () => { clearInterval(lobbyTimer); lobbyTimer = undefined; fire('lobby', null); },
+    dojo: (msg) => { const f = match?.humanBySocket(SID); if (match && f && match.mode === 'dojo') match.dojoCommand(f, msg); },
     input: (inp) => { const f = match?.humanBySocket(SID); if (match && f?.alive) match.applyInput(f, inp); },
     'match:leave': () => { match?.stop(); match = null; },
   };

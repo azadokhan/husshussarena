@@ -9,6 +9,7 @@ import { view } from './interp';
 import { Q, settings } from './settings';
 import { WEAPONS, type WeaponId } from '../../../shared/constants';
 import { sfx } from './audio';
+import { DEMOS, type DemoId } from '../../../shared/dojo';
 
 // ---------- sprite effects (slashes, stars, rings, ground decals) ----------
 type SpriteKind = 'slash' | 'star' | 'ring' | 'ground' | 'hex' | 'glow' | 'pillar';
@@ -298,6 +299,9 @@ export function Effects() {
           sfx.ability('slamImpact', e);
           break;
         case 'event':
+          if (e.k === 'demoEnd') { if (fxState.focus) fxState.focus.until = now + 500; break; }
+          if (e.k === 'demo') { if (e.a) fxState.focus = { id: e.a, target: e.v, until: now + ((DEMOS[e.msg as DemoId]?.length ?? 2) + 20) * 1000 }; add('ring', 0.5, PALETTE.green, 2.5, { y: e.y + 1 }); sfx.beep(false); break; }
+          if (e.k === 'yield') { hudBus.emit('callout', { text: 'MASTER YIELDS', big: true }); sfx.event(); add('pillar', 1, PALETTE.green, 2.6, { y: e.y + 2 }); break; }
           hudBus.emit('event', { k: e.k, msg: e.msg }); sfx.event();
           break;
         case 'elim':

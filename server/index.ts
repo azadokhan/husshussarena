@@ -31,7 +31,7 @@ const parties = new Map<string, { code: string; leader: string; members: string[
 interface Lobby { mode: ModeId; difficulty: Difficulty; entries: { socketId: string }[]; startAt: number }
 const lobbies = new Map<ModeId, Lobby>();
 
-const MODE_SIZE: Record<ModeId, number> = { royale: MAX_PLAYERS, knockout: 8 };
+const MODE_SIZE: Record<ModeId, number> = { royale: MAX_PLAYERS, knockout: 8, dojo: 5 };
 
 function cleanName(n: unknown) {
   const s = String(n ?? '').replace(/[^\w\- ]/g, '').trim().slice(0, 16);
@@ -204,6 +204,12 @@ io.on('connection', (socket: Socket) => {
     if (!s || s.matchId || !(msg?.mode in MODES)) return;
     const diff: Difficulty = ['easy', 'normal', 'hard'].includes(msg.difficulty) ? msg.difficulty : 'normal';
     if (Array.isArray(msg.abilities) && msg.abilities.every((a) => a in ABILITIES && ABILITIES[a].level <= s.profile.level) && msg.abilities[0] !== msg.abilities[1]) s.abilities = msg.abilities;
+    if (msg.mode === 'dojo') {
+      // private training room: start immediately with just this player (Master + dummies fill the rest)
+      removeFromLobbies(socket.id);
+      startMatch({ mode: 'dojo', difficulty: 'hard', entries: [{ socketId: socket.id }], startAt: Date.now() });
+      return;
+    }
     let group = [socket.id];
     if (s.partyCode) {
       const p = parties.get(s.partyCode)!;
@@ -232,10 +238,18 @@ io.on('connection', (socket: Socket) => {
     if (m && f && f.alive) m.applyInput(f, inp);
   });
 
+  socket.on('dojo', (msg: { kind: string; mode?: string; demo?: string; w?: string }) => {
+    const s = sessions.get(socket.id);
+    const m = s?.matchId ? matches.get(s.matchId) : null;
+    const f = m?.humanBySocket(socket.id);
+    if (m && f && m.mode === 'dojo') m.dojoCommand(f, msg);
+  });
+
   socket.on('match:leave', () => {
     const s = sessions.get(socket.id);
     if (!s?.matchId) return;
     const m = matches.get(s.matchId);
+    if (m?.mode === 'dojo') { m.stop(); matches.delete(m.id); }
     const f = m?.humanBySocket(socket.id);
     if (f) { f.connected = false; f.socketId = null; }
     socket.leave(s.matchId);
@@ -247,6 +261,8 @@ io.on('connection', (socket: Socket) => {
     removeFromLobbies(socket.id);
     leaveParty(socket.id);
     if (s?.matchId) {
+      const dm = matches.get(s.matchId);
+      if (dm?.mode === 'dojo') { dm.stop(); matches.delete(dm.id); }
       const f = matches.get(s.matchId)?.humanBySocket(socket.id);
       if (f) { f.connected = false; f.input = { ...f.input, mx: 0, mz: 0, block: false, sprint: false }; }
     }

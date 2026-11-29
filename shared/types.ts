@@ -54,6 +54,7 @@ export interface PlayerSnap {
   lv: number; // lives left (Second Wind)
   ti?: string; // title (humans)
   rk?: number; // rank tier index (humans)
+  ro?: 'player' | 'bot' | 'master' | 'dummy'; // role (dojo)
 }
 
 export interface WeaponSnap { id: number; w: WeaponId; x: number; y: number; z: number; r: number; fall?: boolean }

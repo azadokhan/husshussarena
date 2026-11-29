@@ -9,6 +9,8 @@ import { Game } from '../game/Game';
 import { Character } from '../game/Character';
 import type { RenderPlayer } from '../game/interp';
 import { Hud } from './Hud';
+import { DojoOverlay } from './Dojo';
+import { LESSONS } from '../../../shared/dojo';
 import { CHARACTER_NAMES, loadAssets, onProgress } from '../game/assets';
 import { initAudio, sfx } from '../game/audio';
 import { SettingsPanel } from './Settings';
@@ -34,6 +36,7 @@ export default function App() {
   const [toast, setToast] = useState('');
   const [shop, setShop] = useState<ShopItem[]>([]);
   const [ready, setReady] = useState(false);
+  const [dojoKind, setDojoKind] = useState<'tutorial' | 'free'>('tutorial');
   const [showSettings, setShowSettings] = useState(false);
   const [prog, setProg] = useState(0);
   useEffect(() => { const off = onProgress(setProg); loadAssets().then(() => setReady(true)).catch((e) => { console.error(e); setToast('Could not load game assets'); }); return off; }, []);
@@ -79,6 +82,7 @@ export default function App() {
       <div className="game-root" onPointerDown={() => initAudio()}>
         <Game mode={match.mode} />
         <Hud onLeave={leaveMatch} />
+        {match.mode === 'dojo' && <DojoOverlay kind={dojoKind} onLeave={leaveMatch} />}
         {result && <ResultsCard result={result} modeName={MODES[match.mode].name} onBack={leaveMatch} />}
       </div>
     );
@@ -124,7 +128,7 @@ export default function App() {
           <aside className="side">
             <div className="panel">
               <div className="eyebrow">Game mode</div>
-              {(Object.keys(MODES) as ModeId[]).map((m) => (
+              {(Object.keys(MODES) as ModeId[]).filter((m) => m !== 'dojo').map((m) => (
                 <button key={m} className={`mode ${mode === m ? 'active' : ''}`} onClick={() => setMode(m)}>
                   <b>{MODES[m].name}</b><span>{MODES[m].desc}</span>
                 </button>
@@ -136,6 +140,14 @@ export default function App() {
               </div>
             </div>
 
+            <div className="panel dojo-card">
+              <div className="dc-head"><div><div className="eyebrow">Midori Dojo</div><b>Learn from the Master</b></div><span className="dc-count">{(() => { try { return JSON.parse(localStorage.getItem('hha_dojo_done') ?? '[]').length; } catch { return 0; } })()}/{LESSONS.length} lessons</span></div>
+              <p className="muted">Movement, parries, Huss-Smashes and named combos, taught and demonstrated by Master Midori. Or practise freely on training dummies.</p>
+              <div className="row-inline">
+                <button className="btn small" disabled={!connected || !profile || !!lobby} onClick={() => { setDojoKind('tutorial'); initAudio(); sfx.ui(); socket.emit('queue:join', { mode: 'dojo', difficulty: 'hard', abilities }); }}>Tutorial</button>
+                <button className="btn ghost small" disabled={!connected || !profile || !!lobby} onClick={() => { setDojoKind('free'); initAudio(); sfx.ui(); socket.emit('queue:join', { mode: 'dojo', difficulty: 'hard', abilities }); }}>Free practice</button>
+              </div>
+            </div>
             {lobby ? (
               <div className="panel lobby">
                 <div className="eyebrow">Matchmaking · {MODES[lobby.mode].name}</div>

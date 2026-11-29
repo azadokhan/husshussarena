@@ -172,9 +172,11 @@ function buildParts(map: MapDef): { parts: Part[]; solids: { box: Box; mat: stri
           // decks (bridge, tower platform): planks + rails
           const along = b.w > b.d;
           const n = Math.floor((along ? b.w : b.d) / 0.5);
+          if (b.w * b.d >= 400) for (let k = -2; k <= 2; k++) P('box', 'trim', mtx(b.x + k * 8, b.y + b.h / 2 + 0.004, b.z, 0.12, 0.01, b.d - 0.4));
           for (let i = 0; i < n; i++) {
             const o = -((along ? b.w : b.d) / 2) + 0.25 + i * 0.5;
-            P('box', i % 2 ? 'wood' : 'woodLight', mtx(b.x + (along ? o : 0), b.y, b.z + (along ? 0 : o), along ? 0.46 : b.w, b.h, along ? b.d : 0.46));
+            const big = b.w * b.d >= 400; // dojo floor: light tatami instead of dark planks
+            P('box', big ? (Math.floor(i / 2) % 2 ? 'stone' : 'stoneShade') : i % 2 ? 'wood' : 'woodLight', mtx(b.x + (along ? o : 0), b.y, b.z + (along ? 0 : o), along ? 0.46 : b.w, b.h, along ? b.d : 0.46));
           }
           if (b.w * b.d < 40) for (const s of [-1, 1]) {
             P('box', 'trim', mtx(b.x, top + 0.45, b.z + s * (b.d / 2 - 0.1), b.w, 0.08, 0.08));

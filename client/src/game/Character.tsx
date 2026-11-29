@@ -161,6 +161,8 @@ export function Character({ cos, weapon, rarity = 0, variant = 0, get, isYou, sh
     const tr = TRAIL[weapon];
     const addTo = (hand: THREE.Object3D, obj: THREE.Object3D | null) => {
       if (!obj) return;
+      // same chunky world size on every rig (the hand bone inherits the model's height-normalising scale)
+      obj.scale.multiplyScalar(1.05 / inst.model.scale.x);
       hand.add(obj); made.push(obj);
       if (!tr || preview) return;
       const tip = weaponTip(weapon);
@@ -407,7 +409,7 @@ export function Character({ cos, weapon, rarity = 0, variant = 0, get, isYou, sh
   );
 }
 
-export function NameTag({ name, bot, get }: { name: string; bot: boolean; get: () => RenderPlayer | undefined }) {
+export function NameTag({ name, bot, role, get }: { name: string; bot: boolean; role?: string; get: () => RenderPlayer | undefined }) {
   const g = useRef<THREE.Group>(null!);
   const div = useRef<HTMLDivElement>(null);
   useFrame(({ camera }) => {
@@ -421,7 +423,7 @@ export function NameTag({ name, bot, get }: { name: string; bot: boolean; get: (
   return (
     <group ref={g}>
       <Html center zIndexRange={[10, 0]} style={{ pointerEvents: 'none' }}>
-        <div ref={div} className="nametag">{name}{bot && <span className="bot-badge">BOT</span>}</div>
+        <div ref={div} className={`nametag ${role === 'master' ? 'master' : ''}`}>{name}{role === 'master' ? <span className="bot-badge">MASTER</span> : role === 'dummy' ? <span className="bot-badge dummy">DUMMY</span> : bot && <span className="bot-badge">BOT</span>}</div>
       </Html>
     </group>
   );

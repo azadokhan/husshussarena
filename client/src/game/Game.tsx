@@ -42,8 +42,10 @@ function CameraRig({ mode, sun }: { mode: ModeId; sun: React.MutableRefObject<TH
 
     // choose subject
     let subject = me;
-    let mode2: 'play' | 'intro' | 'victory' | 'spectate' = 'play';
-    if (snap.phase === 'countdown') mode2 = 'intro';
+    let mode2: 'play' | 'intro' | 'victory' | 'spectate' | 'demo' = 'play';
+    const focus = fxState.focus && fxState.focus.until > performance.now() ? view.get(fxState.focus.id) : undefined;
+    if (focus) { subject = focus; mode2 = 'demo'; }
+    else if (snap.phase === 'countdown') mode2 = 'intro';
     else if (snap.phase === 'ended') { const w = [...view.values()].find((p) => p.st !== 'dead'); if (w) { subject = w; mode2 = 'victory'; } }
     else if (me.st === 'dead') {
       const k = s.killer ? view.get(s.killer) : undefined;
@@ -54,10 +56,23 @@ function CameraRig({ mode, sun }: { mode: ModeId; sun: React.MutableRefObject<TH
     const tx = subject.rx, ty = subject.ry, tz = subject.rz;
     let desired: THREE.Vector3;
     const look = new THREE.Vector3();
-    if (mode2 === 'intro' || mode2 === 'victory') {
+    const tgt = mode2 === 'demo' && fxState.focus?.target ? view.get(fxState.focus.target) : undefined;
+    if (mode2 === 'demo' && tgt) {
+      // demo: fixed broadside of the Master and his dummy, framed on the midpoint
       s.introT += dt;
-      const ang = subject.ryaw + (mode2 === 'intro' ? -0.9 + s.introT * 0.22 : s.introT * 0.35);
-      const d = mode2 === 'intro' ? 3.6 + s.introT * 0.12 : 4.2;
+      const mx = (tx + tgt.rx) / 2, mz = (tz + tgt.rz) / 2;
+      const ax = tgt.rx - tx, az = tgt.rz - tz, al = Math.hypot(ax, az) || 1;
+      let px = -az / al, pz = ax / al;
+      if (pz < 0) { px = -px; pz = -pz; } // always shoot from the south side
+      const d = 4.4 + Math.min(3.5, al * 0.4);
+      const drift = Math.sin(s.introT * 0.4) * 0.6;
+      desired = new THREE.Vector3(mx + px * d + (ax / al) * drift, Math.max(ty, tgt.ry) + 1.75, mz + pz * d + (az / al) * drift);
+      look.set(mx, Math.max(ty, tgt.ry) + 0.85, mz);
+    } else if (mode2 === 'intro' || mode2 === 'victory' || mode2 === 'demo') {
+      s.introT += dt;
+      // demo: side-on view of the Master and the dummy he is working on
+      const ang = subject.ryaw + (mode2 === 'intro' ? -0.9 + s.introT * 0.22 : mode2 === 'demo' ? Math.PI / 2 + 0.35 + s.introT * 0.05 : s.introT * 0.35);
+      const d = mode2 === 'intro' ? 3.6 + s.introT * 0.12 : mode2 === 'demo' ? 6.2 : 4.2;
       const dx = -Math.sin(ang), dz = -Math.cos(ang);
       const hit = raycast(map, tx, ty + 1.45, tz, dx, 0, dz, d + 0.3);
       const dd = hit !== null ? Math.max(1.4, hit - 0.35) : d;
@@ -79,7 +94,7 @@ function CameraRig({ mode, sun }: { mode: ModeId; sun: React.MutableRefObject<TH
     }
     // impact hold: when you land or take a hit the camera briefly holds, selling the hit-stop
     const held = (fxState.hitstop.get(meta.you) ?? 0) > performance.now();
-    const k = (1 - Math.exp(-dt * (mode2 === 'play' ? 22 : 4))) * (held ? 0.15 : 1);
+    const k = (1 - Math.exp(-dt * (mode2 === 'play' ? 22 : mode2 === 'demo' ? 6 : 4))) * (held ? 0.15 : 1);
     s.pos.lerp(desired, k);
     s.look.lerp(look, 1 - Math.exp(-dt * (mode2 === 'play' ? 30 : 5)));
     camera.position.copy(s.pos);
@@ -146,7 +161,7 @@ function PlayerView({ id, name, bot }: { id: string; name: string; bot: boolean 
   return (
     <>
       <Character cos={p.cos} weapon={weapon} rarity={Number(rs)} variant={Number(ms)} get={get} isYou={id === meta.you} showTag />
-      {id !== meta.you && <NameTag name={name} bot={bot} get={get} />}
+      {id !== meta.you && <NameTag name={name} bot={bot} role={p.ro} get={get} />}
     </>
   );
 }

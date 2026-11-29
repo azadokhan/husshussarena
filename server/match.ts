@@ -1,6 +1,7 @@
 import type { Server } from 'socket.io';
 import { ABILITIES, BLOCK_DAMAGE_MUL, BLOCK_KNOCK_MUL, MAX_HP, MODES, MOVE, PARRY_WINDOW, RARITIES, ROYALE_TIME, SIM_RATE, SMASH_FULL, SMASH_MIN, TICK_RATE, WEAPONS, WEAPON_LIST, type AbilityId, type AttackDef, type ModeId, type SmashDef, type WeaponId } from '../shared/constants';
 import { emptyStats, masteryLevel, masteryVariant } from '../shared/progression';
+import { DEMOS, MASTER_NAME, type DemoId, type MasterMode } from '../shared/dojo';
 import { MAPS, type MapDef } from '../shared/maps';
 import type { ActiveEvent, Cosmetics, FxEvent, InputFrame, MatchResult, MatchStats, OrbSnap, PState, PlayerSnap, Snapshot, WeaponSnap, ZoneFx } from '../shared/types';
 import { integrate, insideSolid, raycast, type Body } from './physics';
@@ -29,6 +30,7 @@ export interface Fighter extends Body {
   charging: boolean; charge: number; chargeFull: boolean; blockPrev: boolean; blockStart: number; counterT: number; braceT: number;
   comboOnMe: number; comboOnMeT: number; myCombo: number; myComboT: number;
   lives: number; respawnT: number; lastDmgT: number; stats: MatchStats;
+  role: 'player' | 'bot' | 'master' | 'dummy';
   comboIdx: number; comboT: number;
   queued: null | { kind: 'light' | 'heavy'; t: number };
   abilities: [AbilityId, AbilityId];
@@ -83,6 +85,7 @@ const SECOND_WIND_UNTIL = 240;
 let matchCounter = 0;
 
 export class Match {
+  static timeScale = 1; // offline debug slow-motion (photo capture)
   id = `m${++matchCounter}`;
   map: MapDef;
   fighters = new Map<string, Fighter>();
@@ -95,6 +98,12 @@ export class Match {
   stage = 'Gear Up';
   liveTime = 0;
   lastStand = false;
+  // ---- dojo ----
+  masterMode: MasterMode = 'idle';
+  dummyMode: 'idle' | 'block' = 'idle';
+  demo: { id: DemoId; t: number; target: string } | null = null;
+  masterAtkT = 0;
+  rack: { w: WeaponId; x: number; y: number; z: number; gone: number }[] = [];
   weaponSeq = 0;
   fx: FxEvent[] = [];
   phase: 'countdown' | 'live' | 'ended' = 'countdown';
@@ -124,8 +133,9 @@ export class Match {
     const pool = [...WEAPON_LIST].sort(() => Math.random() - 0.5);
     this.map.weaponSpawns.forEach(([x, y, z], i) => this.weapons.push({ id: ++this.weaponSeq, w: pool[i % pool.length], x, y, z, r: rollRarity() }));
     if (mode === 'royale') this.zone = { x: (Math.random() - 0.5) * 50, z: (Math.random() - 0.5) * 50, r: ZONE_RADII[0], from: ZONE_RADII[0], to: ZONE_RADII[0], stage: 0, t: 0 };
-    this.schedule = (mode === 'royale' ? ROYALE_EVENTS : KO_EVENTS).map((e) => ({ ...e }));
-    this.stage = this.schedule[0].stage!;
+    this.schedule = mode === 'dojo' ? [] : (mode === 'royale' ? ROYALE_EVENTS : KO_EVENTS).map((e) => ({ ...e }));
+    this.stage = mode === 'dojo' ? 'Dojo' : this.schedule[0].stage!;
+    if (mode === 'dojo') this.setupDojo();
   }
 
   addFighter(socketId: string | null, name: string, bot: boolean, cos: Cosmetics, abilities: [AbilityId, AbilityId], spawn: [number, number, number], profileId: string | null) {
@@ -138,7 +148,7 @@ export class Match {
       abilities, cd: [0, 0], slamming: false, kills: 0, placement: 0, lastHitBy: null, lastHitT: 0,
       input: emptyInput(), ack: 0, cos, brain: bot ? newBrain(this.difficulty) : null, anim: '', animT: 0,
       rarity: 0, mv: 0, mastery: {}, charging: false, charge: 0, chargeFull: false, blockPrev: false, blockStart: -9, counterT: 0, braceT: 0,
-      comboOnMe: 0, comboOnMeT: -9, myCombo: 0, myComboT: -9, lives: this.mode === 'royale' ? 1 : 0, respawnT: 0, lastDmgT: -9, stats: emptyStats(),
+      comboOnMe: 0, comboOnMeT: -9, myCombo: 0, myComboT: -9, lives: this.mode === 'royale' ? 1 : 0, respawnT: 0, lastDmgT: -9, stats: emptyStats(), role: bot ? 'bot' : 'player',
     };
     f.input.yaw = f.yaw;
     this.fighters.set(id, f);
@@ -147,7 +157,16 @@ export class Match {
 
   start() {
     for (const f of this.fighters.values()) if (f.socketId) this.io.sockets.sockets.get(f.socketId)?.join(this.id);
-    this.interval = setInterval(() => this.tick(1 / SIM_RATE), 1000 / SIM_RATE);
+    // fixed-step accumulator: if the timer is starved (slow machine, busy tab) the sim catches up instead of running in slow motion
+    let last = performance.now(), acc = 0;
+    const step = 1 / SIM_RATE;
+    this.interval = setInterval(() => {
+      const now = performance.now();
+      acc += Math.min(0.25, (now - last) / 1000) * Match.timeScale; last = now;
+      let n = 0;
+      while (acc >= step && n++ < 15) { this.tick(step); acc -= step; }
+      if (n >= 15) acc = 0;
+    }, 1000 / SIM_RATE);
   }
 
   stop() { if (this.interval) clearInterval(this.interval); this.interval = null; }
@@ -198,9 +217,10 @@ export class Match {
     }
 
     const live = this.phase !== 'countdown';
+    if (this.mode === 'dojo') this.dojoTick(dt);
     for (const f of this.fighters.values()) {
       if (!f.alive) { if (f.respawnT > 0 && (f.respawnT -= dt) <= 0) this.respawn(f); continue; }
-      if (f.bot && live) botThink(f, this, dt);
+      if (f.bot && live && f.brain && (this.mode !== 'dojo' || (f.role === 'master' && this.masterMode === 'spar'))) botThink(f, this, dt);
       this.stepFighter(f, dt, live);
     }
     // broadcast at TICK_RATE while simulating at SIM_RATE
@@ -363,6 +383,7 @@ export class Match {
     // state for animation
     f.state = f.stunT > 0 ? 'stun' : f.dashT > 0 ? 'dash' : f.slideT > 0 ? 'slide' : f.charging ? 'charge' : f.attack ? 'attack' : f.braceT > 0 ? 'block' : inp.block && live ? 'block' : !f.grounded ? 'air' : Math.hypot(f.vx, f.vz) > 0.8 ? 'run' : 'idle';
 
+    if (this.mode === 'dojo' && f.hp < MAX_HP && this.time - f.lastDmgT > (f.role === 'dummy' ? 1.2 : 2.5)) f.hp = Math.min(MAX_HP, f.hp + 60 * dt);
     // recovery: out-of-combat regen, health orbs, healing springs (comeback tools)
     if (this.mode === 'royale' && this.phase === 'live' && f.hp < MAX_HP) {
       if (!this.lastStand && this.time - f.lastDmgT > 6) f.hp = Math.min(MAX_HP, f.hp + 4 * dt);
@@ -567,6 +588,7 @@ export class Match {
     if (att.counterT > 0) dmg *= att.weapon === 'rapier' ? 2.2 : 1.35;
     if (this.lastStand) dmg *= 1.25;
     if (this.mode === 'knockout') knock *= 1 + (MAX_HP - vic.hp) / 45;
+    if (this.mode === 'dojo' && vic.role === 'dummy') knock *= 0.25; // dummies stay in reach so combos connect
     const facing = -Math.sin(vic.yaw) * -dirX + -Math.cos(vic.yaw) * -dirZ;
     const unblockable = tag === 'smashAoE';
     const guarding = !unblockable && vic.state === 'block' && facing > 0.2;
@@ -624,6 +646,15 @@ export class Match {
     if (!f.alive) return;
     f.lastDmgT = this.time;
     if (this.mode === 'knockout') { f.hp = Math.max(0, f.hp - amount); return; } // HP = knockback resistance
+    if (this.mode === 'dojo') {
+      // nobody is eliminated in the dojo; the Master yields when beaten in a spar
+      f.hp = Math.max(1, f.hp - amount);
+      if (f.role === 'master' && this.masterMode === 'spar' && f.hp <= 1 && by && by.role === 'player') {
+        this.masterMode = 'idle'; f.stunT = 1.2; f.hp = MAX_HP;
+        this.fx.push({ t: 'event', x: f.x, y: f.y, z: f.z, k: 'yield', a: by.id, v: f.id, msg: `${MASTER_NAME} yields` });
+      }
+      return;
+    }
     f.hp -= amount;
     if (f.hp <= 0) this.eliminate(f, by ? by.id : f.lastHitBy && this.time - f.lastHitT < 6 ? f.lastHitBy : null, by ? 'ko' : 'zone');
   }
@@ -741,7 +772,7 @@ export class Match {
     }
     if (!best) return;
     this.weapons = this.weapons.filter((w) => w !== best);
-    if (f.weapon !== 'fists') this.weapons.push({ id: ++this.weaponSeq, w: f.weapon, x: f.x, y: f.y + 0.3, z: f.z, r: f.rarity });
+    if (f.weapon !== 'fists' && this.mode !== 'dojo') this.weapons.push({ id: ++this.weaponSeq, w: f.weapon, x: f.x, y: f.y + 0.3, z: f.z, r: f.rarity });
     f.weapon = best.w; f.rarity = best.r; f.comboIdx = 0;
     if (best.sup) f.stats.supply++;
     f.mv = f.bot ? 0 : masteryVariant(masteryLevel(f.mastery[f.weapon] ?? 0));
@@ -853,11 +884,136 @@ export class Match {
 
   zoneShrinkIn() { const z = this.zone; if (!z) return 0; return Math.max(0, ZONE_WAIT[Math.min(z.stage, ZONE_WAIT.length - 1)] - z.t); }
 
+  // ================= Dojo =================
+  private setupDojo() {
+    this.phase = 'live'; this.timer = 99999;
+    const list = [...this.fighters.values()];
+    const sp = this.map.spawns;
+    const master = list.find((f) => f.bot)!;
+    Object.assign(master, { role: 'master', name: MASTER_NAME, cos: { character: 2, hair: 0, primary: '#F3F6F2', accent: '#A8E66A' }, x: sp[1][0], y: sp[1][1], z: sp[1][2], weapon: 'katana', yaw: 0 });
+    master.input.yaw = 0;
+    let di = 0;
+    for (const f of list) {
+      if (!f.bot || f === master) continue;
+      const p = sp[2 + (di % 3)];
+      Object.assign(f, { role: 'dummy', name: 'Training Dummy', brain: null, cos: { character: 1, hair: 1, primary: '#202720', accent: '#F3F6F2' }, x: p[0], y: p[1], z: p[2], yaw: Math.PI / 2 });
+      f.input.yaw = Math.PI / 2; di++;
+    }
+    const human = list.find((f) => !f.bot);
+    if (human) Object.assign(human, { x: sp[0][0], y: sp[0][1], z: sp[0][2], yaw: Math.PI });
+    // weapon rack: one of every weapon, respawning
+    const order = WEAPON_LIST;
+    this.weapons = [];
+    this.rack = this.map.weaponSpawns.slice(0, order.length).map(([x, y, z], i) => ({ w: order[i], x, y, z, gone: 0 }));
+    for (const r of this.rack) this.weapons.push({ id: ++this.weaponSeq, w: r.w, x: r.x, y: r.y, z: r.z, r: 0 });
+  }
+
+  private master() { for (const f of this.fighters.values()) if (f.role === 'master') return f; return null; }
+  private dojoPlayer() { for (const f of this.fighters.values()) if (f.role === 'player') return f; return null; }
+
+  dojoCommand(f: Fighter, msg: { kind: string; mode?: string; demo?: string; w?: string }) {
+    if (this.mode !== 'dojo' || !msg) return;
+    const m = this.master();
+    if (msg.kind === 'master' && m) {
+      if (msg.mode === 'demo' && msg.demo && msg.demo in DEMOS) this.startDemo(msg.demo as DemoId);
+      else if (msg.mode === 'idle' || msg.mode === 'attack' || msg.mode === 'spar') { this.masterMode = msg.mode; this.demo = null; if (msg.mode !== 'spar') m.weapon = msg.mode === 'attack' ? 'katana' : m.weapon; m.hp = MAX_HP; }
+    } else if (msg.kind === 'dummies' && (msg.mode === 'idle' || msg.mode === 'block')) this.dummyMode = msg.mode;
+    else if (msg.kind === 'equip' && typeof msg.w === 'string' && msg.w in WEAPONS) { f.weapon = msg.w as WeaponId; f.rarity = 0; f.comboIdx = 0; f.mv = masteryVariant(masteryLevel(f.mastery[f.weapon] ?? 0)); this.fx.push({ t: 'pickup', x: f.x, y: f.y, z: f.z, a: f.id, w: f.weapon, d: 0, msg: WEAPONS[f.weapon].name }); }
+    else if (msg.kind === 'reset') {
+      const sp = this.map.spawns;
+      for (const x of this.fighters.values()) { x.hp = MAX_HP; x.stunT = 0; x.attack = null; x.charging = false; x.vx = x.vy = x.vz = 0; }
+      Object.assign(f, { x: sp[0][0], y: sp[0][1], z: sp[0][2] });
+      this.setupDummies();
+    }
+  }
+
+  private setupDummies() {
+    const sp = this.map.spawns; let i = 0;
+    for (const d of this.fighters.values()) if (d.role === 'dummy') { const p = sp[2 + (i++ % 3)]; Object.assign(d, { x: p[0], y: p[1], z: p[2], vx: 0, vz: 0 }); }
+  }
+
+  private startDemo(id: DemoId) {
+    const m = this.master();
+    const target = [...this.fighters.values()].find((f) => f.role === 'dummy');
+    if (!m || !target) return;
+    const d = DEMOS[id];
+    this.setupDummies();
+    target.hp = MAX_HP;
+    // clear stage: target in the open, the spare dummies parked behind it (out of the camera line)
+    Object.assign(target, { x: 12, y: 0.3, z: 2, vx: 0, vz: 0 });
+    let k = 0;
+    for (const o of this.fighters.values()) if (o.role === 'dummy' && o !== target) { Object.assign(o, { x: 17, y: 0.3, z: k++ ? 5 : -1, vx: 0, vz: 0 }); }
+    const dist = d.start === 'far' ? 7.5 : 2.2;
+    // stand to the dummy's west, facing it
+    Object.assign(m, { x: target.x - dist, y: target.y, z: target.z, vx: 0, vy: 0, vz: 0, attack: null, charging: false, stunT: 0, weapon: d.weapon, rarity: 0, comboIdx: 0, comboT: 0 });
+    this.masterMode = 'demo';
+    this.demo = { id, t: 0, target: target.id };
+    this.fx.push({ t: 'event', x: m.x, y: m.y, z: m.z, k: 'demo', a: m.id, v: target.id, msg: id });
+  }
+
+  private dojoTick(dt: number) {
+    // rack respawn
+    for (const r of this.rack) {
+      const present = this.weapons.some((w) => w.w === r.w && Math.abs(w.x - r.x) < 0.3 && Math.abs(w.z - r.z) < 0.3);
+      if (present) { r.gone = 0; continue; }
+      r.gone += dt;
+      if (r.gone > 2.5) { this.weapons.push({ id: ++this.weaponSeq, w: r.w, x: r.x, y: r.y, z: r.z, r: 0 }); r.gone = 0; }
+    }
+    const yawTo = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.atan2(-(b.x - a.x), -(b.z - a.z));
+    const player = this.dojoPlayer();
+    // dummies: stand still, optionally guarding toward the player
+    for (const d of this.fighters.values()) {
+      if (d.role !== 'dummy') continue;
+      const inp = d.input;
+      inp.mx = 0; inp.mz = 0; inp.sprint = false; inp.hh = false;
+      inp.block = this.dummyMode === 'block' && !!player;
+      if (player) inp.yaw = yawTo(d, player);
+    }
+    const m = this.master();
+    if (!m || !player) return;
+    const inp = m.input;
+    if (this.masterMode === 'spar') return; // botThink drives him
+    inp.mx = 0; inp.mz = 0; inp.sprint = false; inp.block = false; inp.hh = false; inp.jh = false;
+    if (this.masterMode === 'demo' && this.demo) {
+      const dm = DEMOS[this.demo.id];
+      const target = this.fighters.get(this.demo.target);
+      const t0 = this.demo.t; this.demo.t += dt; const t1 = this.demo.t;
+      if (target) inp.yaw = yawTo(m, target);
+      for (const st of dm.steps) {
+        const dur = st.dur ?? 0;
+        const firesNow = st.at >= t0 && st.at < t1;
+        const holding = dur > 0 && t1 >= st.at && t1 < st.at + dur;
+        if (!firesNow && !holding) continue;
+        for (const [k, v] of Object.entries(st.inp)) {
+          const edge = k === 'light' || k === 'heavy' || k === 'jump' || k === 'dash' || k === 'slide';
+          if (edge) { if (firesNow) (inp as unknown as Record<string, unknown>)[k] = v; }
+          else (inp as unknown as Record<string, unknown>)[k] = v;
+        }
+      }
+      if (this.demo.t > dm.length) { this.fx.push({ t: 'event', x: m.x, y: m.y, z: m.z, k: 'demoEnd', a: m.id, msg: this.demo.id }); this.demo = null; this.masterMode = 'idle'; m.weapon = 'katana'; this.setupDummies(); }
+      return;
+    }
+    if (this.masterMode === 'attack') {
+      // approach, then a slow, readable heavy swing every 1.8 s
+      inp.yaw = yawTo(m, player);
+      const d = Math.hypot(player.x - m.x, player.z - m.z);
+      if (d > 2.2) inp.mz = 1;
+      this.masterAtkT -= dt;
+      if (d < 3 && this.masterAtkT <= 0 && !m.attack && m.stunT <= 0) { inp.heavy = true; inp.hh = false; this.masterAtkT = 1.8; }
+      return;
+    }
+    // idle: return to the dais and watch the student
+    const home = this.map.spawns[1];
+    const dh = Math.hypot(home[0] - m.x, home[2] - m.z);
+    if (dh > 0.8) { inp.yaw = yawTo(m, { x: home[0], z: home[2] }); inp.mz = 1; }
+    else inp.yaw = yawTo(m, player);
+  }
+
   private snapOf(f: Fighter): PlayerSnap {
     return {
       id: f.id, n: f.name, bot: f.bot, x: r2(f.x), y: r2(f.y), z: r2(f.z), vx: r2(f.vx), vy: r2(f.vy), vz: r2(f.vz), yaw: r2(f.yaw), hp: Math.ceil(Math.max(0, f.hp)), w: f.weapon, r: f.rarity, mv: f.mv,
       st: f.alive ? f.state : 'dead', an: f.anim, at: r2(f.animT), k: f.kills, cos: f.cos, cd1: r2(f.cd[0]), cd2: r2(f.cd[1]), ab: f.abilities,
-      ch: f.charging ? r2(Math.min(1, f.charge / SMASH_FULL)) : 0, ct: r2(f.counterT), rs: f.alive ? 0 : Math.ceil(f.respawnT), lv: f.lives, ti: f.title, rk: f.rank,
+      ch: f.charging ? r2(Math.min(1, f.charge / SMASH_FULL)) : 0, ct: r2(f.counterT), rs: f.alive ? 0 : Math.ceil(f.respawnT), lv: f.lives, ti: f.title, rk: f.rank, ro: f.role,
     };
   }
 

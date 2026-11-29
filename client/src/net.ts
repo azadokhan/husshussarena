@@ -10,10 +10,13 @@ export const snaps: { at: number; s: Snapshot }[] = [];
 export const fxQueue: Snapshot['fx'] = [];
 export const meta = { you: '' };
 
+/** Extra listeners (Dojo lesson tracking) that see every snapshot and fx event. */
+export const snapSubs = new Set<(s: Snapshot) => void>();
 socket.on('snap', (s: Snapshot) => {
   snaps.push({ at: performance.now(), s });
   if (snaps.length > 30) snaps.shift();
   for (const e of s.fx) fxQueue.push(e);
+  snapSubs.forEach((f) => f(s));
 });
 
 export function latest(): Snapshot | null { return snaps.length ? snaps[snaps.length - 1].s : null; }

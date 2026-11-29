@@ -108,8 +108,9 @@ export function createCharacter(cos: Cosmetics, outline: boolean): CharacterInst
   let handR: THREE.Object3D = model, handL: THREE.Object3D = model;
   const bones: THREE.Bone[] = [];
   model.traverse((o) => {
-    if (o.name === 'handslot.r') handR = o;
-    if (o.name === 'handslot.l') handL = o;
+    // GLTFLoader sanitizes node names ('handslot.r' -> 'handslotr')
+    if (o.name === 'handslot.r' || o.name === 'handslotr') handR = o;
+    if (o.name === 'handslot.l' || o.name === 'handslotl') handL = o;
     if ((o as THREE.Bone).isBone) bones.push(o as THREE.Bone);
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;

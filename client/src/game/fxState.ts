@@ -7,6 +7,7 @@ export const fxState = {
   trauma: 0, // camera shake 0..1
   fovKick: 0,
   slowmo: 0, // seconds of presentation slow-down left (local elimination cam only)
+  focus: null as null | { id: string; until: number; target?: string }, // camera cuts to this fighter (dojo demos)
 };
 
 export type ParticleKind = 'dust' | 'spark' | 'debris' | 'energy' | 'leaf';

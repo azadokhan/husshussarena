@@ -94,7 +94,7 @@ export function Hud({ onLeave }: { onLeave: () => void }) {
   const dead = me?.st === 'dead';
 
   return (
-    <div className="hud">
+    <div className={`hud ${s.stage === 'Dojo' ? 'in-dojo' : ''}`}>
       <div className="hud-top">
         <div className="stat"><b>{s.alive}</b><span>alive</span></div>
         <div className="stat time"><b>{s.phase === 'countdown' ? '--:--' : `${mm}:${ss}`}</b><span>{s.phase === 'ended' ? 'match over' : 'time'}</span></div>
@@ -157,7 +157,7 @@ export function Hud({ onLeave }: { onLeave: () => void }) {
       {me && !dead && (
         <div className="hud-bottom">
           <div className="hp">
-            <div className="hp-label"><span>{s.zone === null ? 'Knockback shield' : 'Health'}{(me.lv ?? 0) > 0 && s.stage === 'Gear Up' ? ' · Second Wind ready' : ''}</span><b>{me.hp}</b></div>
+            <div className="hp-label"><span>{s.zone === null && s.stage !== 'Dojo' ? 'Knockback shield' : 'Health'}{(me.lv ?? 0) > 0 && s.stage === 'Gear Up' ? ' · Second Wind ready' : ''}</span><b>{me.hp}</b></div>
             <div className="hp-bar">
               <div className="lag" style={{ width: `${lagHp}%` }} />
               <div className={`fill ${me.hp < 30 ? 'low' : ''}`} style={{ width: `${me.hp}%` }} />

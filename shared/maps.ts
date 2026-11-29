@@ -202,4 +202,44 @@ function buildSky(): MapDef {
   return { id: 'sky', name: 'Sky Arena', half: 40, ground: false, killY: -15, boxes, trees: [], weaponSpawns, spawns };
 }
 
-export const MAPS: Record<MapId, MapDef> = { valley: buildValley(), sky: buildSky() };
+function buildDojo(): MapDef {
+  const boxes: Box[] = [];
+  const trees: Tree[] = [];
+  const half = 34;
+  // polished training floor (planked deck) with a raised master's dais
+  boxes.push(B(0, 0.15, 0, 40, 0.3, 40, 'wood'));
+  boxes.push(B(0, 0.8, -15, 8, 1, 4, 'stone'));
+  for (let i = 0; i < 3; i++) boxes.push(B(-1.5 + i * 1.5, 0.45, -12.6, 1.2, 0.3, 0.8, 'wood'));
+  // four columns for wall-jump practice
+  for (const [x, z] of [[-7, -6], [7, -6], [-7, 6], [7, 6]]) boxes.push(B(x, 2.8, z, 1.2, 5, 1.2, 'stone'));
+  // practice wall + vault blocks
+  boxes.push(B(14, 2.3, 12, 6, 4, 1, 'wall'));
+  boxes.push(B(-12, 0.95, 12, 3, 1.3, 2, 'wood'));
+  boxes.push(B(-12, 1.6, 15, 3, 2.6, 2, 'wood'));
+  // courtyard walls with gates
+  const wallH = 3.2;
+  for (const s of [-1, 1]) {
+    boxes.push(B(-12, 0.3 + wallH / 2, s * 21, 16, wallH, 1, 'wall'));
+    boxes.push(B(12, 0.3 + wallH / 2, s * 21, 16, wallH, 1, 'wall'));
+    boxes.push(B(s * 21, 0.3 + wallH / 2, -12, 1, wallH, 16, 'wall'));
+    boxes.push(B(s * 21, 0.3 + wallH / 2, 12, 1, wallH, 16, 'wall'));
+  }
+  for (const [x, z] of [[-21, -21], [21, -21], [-21, 21], [21, 21]]) boxes.push(B(x, 3.2, z, 3, 6.4, 3, 'stone'));
+  // garden outside the walls
+  const r = rng(808);
+  for (let i = 0; i < 60; i++) {
+    const a = r() * Math.PI * 2, d = 24 + r() * 8;
+    const x = Math.cos(a) * d, z = Math.sin(a) * d, s = 0.8 + r() * 0.6;
+    if (Math.abs(x) < 3 || Math.abs(z) < 3) continue;
+    trees.push({ x, z, s });
+    boxes.push(B(x, 1.5 * s, z, 0.6 * s, 3 * s, 0.6 * s, 'trunk'));
+  }
+  // weapon rack along the west side (one of every weapon)
+  const weaponSpawns: [number, number, number][] = [];
+  for (let i = 0; i < 15; i++) weaponSpawns.push([-17, 0.3, -12.6 + i * 1.8]);
+  // 0: player, 1: master, 2-4: dummies
+  const spawns: [number, number, number][] = [[0, 0.3, 9], [0, 1.3, -15], [10, 0.3, -4], [11, 0.3, 0], [10, 0.3, 4]];
+  return { id: 'dojo', name: 'Midori Dojo', half, ground: true, killY: -20, boxes, trees, weaponSpawns, spawns };
+}
+
+export const MAPS: Record<MapId, MapDef> = { valley: buildValley(), sky: buildSky(), dojo: buildDojo() };
