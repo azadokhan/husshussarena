@@ -1,9 +1,19 @@
 import { io, type Socket } from 'socket.io-client';
 import type { Snapshot } from '../../shared/types';
 import { createLocalSocket } from './local/localServer';
+import { createWsSocket } from './wsSocket';
 
-export const OFFLINE = import.meta.env.VITE_OFFLINE === '1';
-export const socket: Socket = OFFLINE ? (createLocalSocket() as unknown as Socket) : io(import.meta.env.VITE_SERVER_URL ?? undefined, { transports: ['websocket'], autoConnect: true });
+// Transports: 'offline' = in-browser server vs bots (artifact build), 'ws' = Cloudflare Durable Object server
+// at /ws with automatic offline fallback (Cloudflare build), default = Socket.IO to the Node server.
+const NET = import.meta.env.VITE_OFFLINE === '1' ? 'offline' : import.meta.env.VITE_NET === 'ws' ? 'ws' : 'io';
+const wsUrl = () => import.meta.env.VITE_WS_URL || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+export const socket: Socket = NET === 'offline'
+  ? (createLocalSocket() as unknown as Socket)
+  : NET === 'ws'
+    ? (createWsSocket(wsUrl(), createLocalSocket) as unknown as Socket)
+    : io(import.meta.env.VITE_SERVER_URL ?? undefined, { transports: ['websocket'], autoConnect: true });
+/** True when matches run in this browser against bots (no online server). */
+export const isOffline = () => NET === 'offline' || !!(socket as unknown as { offline?: boolean }).offline;
 
 /** Snapshot buffer for interpolation. Stores receive time with each snapshot. */
 export const snaps: { at: number; s: Snapshot }[] = [];

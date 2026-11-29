@@ -414,3 +414,9 @@ nav { overflow-x: auto; }
 .emote-chip:hover { border-color: #A8E66A; }
 .emote-chip small { opacity: .55; font-weight: 600; }
 .shop-item.rar { border-left: 5px solid #D9DED8; }
+
+/* ---------- online status ---------- */
+.net-pill { align-self: center; font-size: 12px; font-weight: 700; color: #5b665a; display: flex; align-items: center; gap: 7px; margin-bottom: 6px; }
+.net-pill::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #C9CFC8; }
+.net-pill.on::before { background: #A8E66A; box-shadow: 0 0 0 3px rgba(168,230,106,.35); }
+.net-pill.off::before { background: #202720; }

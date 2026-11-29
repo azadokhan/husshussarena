@@ -1,9 +1,15 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  // Static site: the standalone (in-browser, bots-only) build produced by `npm run build`.
+  // HUSSS HUSS ARENA on Cloudflare:
+  //  - static game files (the client build in ./standalone) served by the assets binding
+  //  - /ws -> the "Arena" Durable Object, the online game server (matchmaking, live matches, profiles)
   "name": "husshussarena",
+  "main": "worker/index.ts",
   "compatibility_date": "2026-11-01",
-  "assets": {
-    "directory": "./standalone"
-  }
+  "assets": { "directory": "./standalone", "binding": "ASSETS" },
+  "durable_objects": { "bindings": [{ "name": "ARENA", "class_name": "Arena" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Arena"] }],
+  // comma-separated profile ids that get creator status online (the name "azado" also does)
+  "vars": { "OWNER_IDS": "" },
+  "observability": { "enabled": true }
 }

@@ -1,4 +1,4 @@
-import type { Server } from 'socket.io';
+import type { HubIo } from './hub';
 import { BOT_EMOTES, EMOTES, SKIN_LIST, type EmoteId } from '../shared/cosmetics';
 const BOT_SKINS = SKIN_LIST.filter((k) => !k.creator && k.id !== 'none').map((k) => k.id);
 import { ABILITIES, BLOCK_DAMAGE_MUL, BLOCK_KNOCK_MUL, MAX_HP, MODES, MOVE, PARRY_WINDOW, RARITIES, ROYALE_TIME, SIM_RATE, SMASH_FULL, SMASH_MIN, TICK_RATE, WEAPONS, WEAPON_LIST, type AbilityId, type AttackDef, type ModeId, type SmashDef, type WeaponId } from '../shared/constants';
@@ -115,10 +115,10 @@ export class Match {
   tickN = 0;
   placeCounter: number;
   zone: { x: number; z: number; r: number; from: number; to: number; stage: number; t: number } | null = null;
-  interval: NodeJS.Timeout | null = null;
+  interval: ReturnType<typeof setInterval> | null = null;
   onEnd: (m: Match, results: Map<string, MatchResult>) => void;
 
-  constructor(public io: Server, public mode: ModeId, humans: HumanEntry[], totalSlots: number, public difficulty: Difficulty, onEnd: (m: Match, r: Map<string, MatchResult>) => void) {
+  constructor(public io: HubIo, public mode: ModeId, humans: HumanEntry[], totalSlots: number, public difficulty: Difficulty, onEnd: (m: Match, r: Map<string, MatchResult>) => void) {
     this.onEnd = onEnd;
     this.map = MAPS[MODES[mode].map];
     const spawns = [...this.map.spawns].sort(() => Math.random() - 0.5);

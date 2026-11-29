@@ -2,3 +2,5 @@ node_modules
 client/dist
 standalone
 .env
+artifact-dist
+.wrangler

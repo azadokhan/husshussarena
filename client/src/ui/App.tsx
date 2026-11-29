@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { OrbitControls, ContactShadows } from '@react-three/drei';
 import { ABILITIES, MODES, type AbilityId, type ModeId } from '../../../shared/constants';
 import type { Cosmetics, LobbyState, MatchResult, MatchStart, PartyState, Profile } from '../../../shared/types';
-import { OFFLINE, clearSnaps, meta, socket } from '../net';
+import { isOffline, clearSnaps, meta, socket } from '../net';
 import { Game } from '../game/Game';
 import { Character } from '../game/Character';
 import type { RenderPlayer } from '../game/interp';
@@ -40,6 +40,8 @@ const SKIN_SWATCH: Record<string, string> = {
 export default function App() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [connected, setConnected] = useState(socket.connected);
+  const [online, setOnline] = useState<{ online: number; matches: number } | null>(null);
+  const [, setNet] = useState(0);
   const [screen, setScreen] = useState<Screen>('menu');
   const [mode, setMode] = useState<ModeId>('royale');
   const [difficulty, setDifficulty] = useState<'easy' | 'normal' | 'hard'>('normal');
@@ -67,6 +69,8 @@ export default function App() {
     if (socket.connected) hello();
     socket.on('connect', hello);
     socket.on('disconnect', () => setConnected(false));
+    socket.on('stats', (s: { online: number; matches: number }) => setOnline(s));
+    socket.on('netmode', () => setNet((n) => n + 1));
     socket.on('profile', (p: Profile) => setProfile(p));
     socket.on('lobby', (l: LobbyState | null) => setLobby(l));
     socket.on('party', (p: PartyState | null) => setParty(p));
@@ -173,9 +177,10 @@ export default function App() {
                 <div className="slots">{lobby.slots.map((s, i) => <div key={i} className={`slot ${s.bot ? 'bot' : 'human'}`}>{s.bot ? 'BOT' : s.name}</div>)}</div>
                 <button className="btn ghost" onClick={() => socket.emit('queue:leave')}>Cancel</button>
               </div>
-            ) : (
+            ) : (<>
+              <div className={`net-pill ${isOffline() ? 'off' : connected ? 'on' : ''}`}>{isOffline() ? 'Offline · vs bots' : !connected ? 'Connecting to the arena…' : `${online?.online ?? 1} online · ${online?.matches ?? 0} live match${online?.matches === 1 ? '' : 'es'}`}</div>
               <button className="btn play" disabled={!connected || !profile} onClick={play}>PLAY</button>
-            )}
+            </>)}
 
             <div className="panel">
               <div className="eyebrow">Party</div>
@@ -185,7 +190,7 @@ export default function App() {
                   {party.members.map((m) => <div key={m.id} className="member">{m.name}{m.id === party.leader && <em>leader</em>}</div>)}
                   <button className="btn ghost small" onClick={() => socket.emit('party:leave')}>Leave party</button>
                 </>
-              ) : OFFLINE ? <p className="muted">This standalone version runs the match in your browser against AI bots. Parties and online opponents need the server build.</p> : <PartyJoin />}
+              ) : isOffline() ? <p className="muted">Offline: couldn't reach the online arena, so matches run in your browser against AI bots. Reload to try again.</p> : <PartyJoin />}
             </div>
           </aside>
         )}

@@ -6,11 +6,13 @@
   "scripts": {
     "dev:server": "tsx watch server/index.ts",
     "dev:client": "vite --config client/vite.config.ts",
-    "build": "VITE_OFFLINE=1 vite build --config client/vite.config.ts --outDir ../standalone",
+    "build": "VITE_NET=ws vite build --config client/vite.config.ts --outDir ../standalone",
     "start": "tsx server/index.ts",
-    "typecheck": "tsc --noEmit -p .",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p worker",
     "build:server": "vite build --config client/vite.config.ts",
-    "build:standalone": "npm run build"
+    "build:standalone": "npm run build",
+    "build:artifact": "VITE_OFFLINE=1 vite build --config client/vite.config.ts --outDir ../artifact-dist",
+    "dev:cf": "npm run build && wrangler dev"
   },
   "engines": {
     "node": ">=20"
@@ -37,5 +39,9 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261129.1",
+    "wrangler": "^4.169.1"
   }
 }
