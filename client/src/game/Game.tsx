@@ -16,6 +16,7 @@ import { Q, settings, type Quality } from './settings';
 import { raycast } from '../../../server/physics';
 import { hudBus } from '../ui/hudBus';
 import { setListener } from './audio';
+import { MotionFxEffect } from './motionFx';
 
 function useQuality(): Quality {
   const [q, setQ] = useState(settings.get().quality);
@@ -168,15 +169,43 @@ function PlayerView({ id, name, bot }: { id: string; name: string; bot: boolean 
 
 function Post({ quality }: { quality: Quality }) {
   const f = Q(quality);
+  const { camera } = useThree();
   const hs = useRef<{ saturation: number } | null>(null);
-  useFrame((_, dt) => {
+  const mfx = useMemo(() => new MotionFxEffect(camera), [camera]);
+  useEffect(() => () => mfx.dispose(), [mfx]);
+  const ms = useRef({ speed: 0, impact: 0, lastKick: 0, subj: new THREE.Vector3(), v: new THREE.Vector3() });
+  useFrame((_, rawDt) => {
+    const dt = Math.min(rawDt, 0.1);
     const me = view.get(meta.you);
     const target = me?.st === 'dead' && latest()?.phase === 'live' ? -0.55 : 0;
     if (hs.current) hs.current.saturation += (target - hs.current.saturation) * Math.min(1, dt * 3);
+
+    // motion FX drive: speed from your own velocity, impact from camera FOV kicks
+    const s = ms.current, d = mfx.drive, on = settings.get().motionBlur;
+    d.blur = on;
+    let want = 0;
+    if (me && on && me.st !== 'dead') {
+      const sp = Math.hypot(me.vx ?? 0, me.vz ?? 0, (me.vy ?? 0) * 0.5);
+      const burst = me.st === 'dash' || me.an === 'rush' || me.an === 'blink';
+      want = Math.min(1, Math.max(0, (sp - 11) / 9)) * (burst ? 1 : 0.65);
+    }
+    s.speed += (want - s.speed) * Math.min(1, dt * (want > s.speed ? 16 : 5));
+    if (fxState.fovKick > s.lastKick + 0.5) s.impact = Math.max(s.impact, Math.min(1, fxState.fovKick / 7));
+    s.lastKick = fxState.fovKick;
+    s.impact = Math.max(0, s.impact - dt * 3.2);
+    d.speed = s.speed;
+    d.lines = Math.min(1, Math.max(0, (s.speed - 0.3) / 0.45));
+    d.impact = on ? s.impact : 0;
+    const following = me && me.st !== 'dead' && !(fxState.focus && fxState.focus.until > performance.now());
+    if (me && following) {
+      s.subj.set(me.rx, me.ry + 1.1, me.rz); d.subject = s.subj;
+      s.v.copy(s.subj).project(camera); d.cx = s.v.x * 0.5 + 0.5; d.cy = s.v.y * 0.5 + 0.5;
+    } else { d.subject = null; d.cx = 0.5; d.cy = 0.5; }
   });
   if (!f.post) return null;
   return (
     <EffectComposer multisampling={0} enableNormalPass={false}>
+      <primitive object={mfx} dispose={null} />
       <Bloom luminanceThreshold={0.82} luminanceSmoothing={0.2} intensity={0.55} mipmapBlur />
       <HueSaturation ref={hs as never} saturation={0} />
       <BrightnessContrast brightness={0.0} contrast={0.08} />

@@ -1,9 +1,9 @@
 // Player-facing settings (graphics quality, mouse sensitivity), persisted per browser.
 export type Quality = 'low' | 'medium' | 'high';
-export interface Settings { quality: Quality; sens: number; shake: boolean; fov: number; volume: number }
+export interface Settings { quality: Quality; sens: number; shake: boolean; fov: number; volume: number; motionBlur: boolean }
 
 const KEY = 'hha_settings';
-const defaults: Settings = { quality: 'high', sens: 1, shake: true, fov: 72, volume: 0.7 };
+const defaults: Settings = { quality: 'high', sens: 1, shake: true, fov: 72, volume: 0.7, motionBlur: true };
 let cur: Settings = (() => { try { return { ...defaults, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; } catch { return defaults; } })();
 const subs = new Set<(s: Settings) => void>();
 

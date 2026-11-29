@@ -29,6 +29,10 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
           <div><b>Camera shake</b><span>Impact shake on heavy hits and slams.</span></div>
           <button className={`toggle ${s.shake ? 'on' : ''}`} onClick={() => settings.set({ shake: !s.shake })} aria-pressed={s.shake}><i /></button>
         </div>
+        <div className="set-row">
+          <div><b>Motion blur &amp; speed FX</b><span>Camera motion blur, dash speed lines and impact punch. Needs Medium or High quality.</span></div>
+          <button className={`toggle ${s.motionBlur ? 'on' : ''}`} onClick={() => settings.set({ motionBlur: !s.motionBlur })} aria-pressed={s.motionBlur}><i /></button>
+        </div>
       </div>
     </div>
   );
