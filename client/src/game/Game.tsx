@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { EffectComposer, Bloom, SMAA, Vignette, HueSaturation, BrightnessContrast, ToneMapping } from '@react-three/postprocessing';
 import { ToneMappingMode } from 'postprocessing';
@@ -12,6 +12,7 @@ import { Character, NameTag } from './Character';
 import { World } from './World';
 import { Effects } from './Effects';
 import { EnergyFx } from './Energy';
+import { ContextGuard, ShaderWarmup } from './Warmup';
 import { fxState } from './fxState';
 import { Q, settings, type Quality } from './settings';
 import { raycast } from '../../../server/physics';
@@ -173,7 +174,7 @@ function Post({ quality }: { quality: Quality }) {
   const { camera } = useThree();
   const hs = useRef<{ saturation: number } | null>(null);
   const mfx = useMemo(() => new MotionFxEffect(camera), [camera]);
-  useEffect(() => () => mfx.dispose(), [mfx]);
+  useEffect(() => () => { try { (mfx as { dispose?: () => void }).dispose?.(); } catch { /* composer already released it */ } }, [mfx]);
   const ms = useRef({ speed: 0, impact: 0, lastKick: 0, subj: new THREE.Vector3(), v: new THREE.Vector3() });
   useFrame((_, rawDt) => {
     const dt = Math.min(rawDt, 0.1);
@@ -217,11 +218,30 @@ function Post({ quality }: { quality: Quality }) {
   );
 }
 
+/** If the browser refuses to give the game a new GPU context, say so instead of leaving a blank screen. */
+class GpuBoundary extends Component<{ children: ReactNode }, { dead: boolean }> {
+  state = { dead: false };
+  static getDerivedStateFromError() { return { dead: true }; }
+  componentDidCatch(e: unknown) { console.warn('graphics stopped', e); }
+  render() {
+    if (!this.state.dead) return this.props.children;
+    return (
+      <div className="gpu-dead">
+        <b>Graphics stopped</b>
+        <span>Your browser reset its graphics. Reloading usually fixes it.</span>
+        <button className="btn" onClick={() => location.reload()}>Reload</button>
+      </div>
+    );
+  }
+}
+
 export function Game({ mode }: { mode: ModeId }) {
   const map = MAPS[MODES[mode].map];
   const quality = useQuality();
   const f = Q(quality);
   const sun = useRef<THREE.DirectionalLight | null>(null);
+  const [life, setLife] = useState(0);
+  const rebuild = useCallback(() => setLife((n) => n + 1), []);
   useEffect(() => {
     startInput();
     cam.yaw = 0; cam.pitch = 0.28;
@@ -234,12 +254,14 @@ export function Game({ mode }: { mode: ModeId }) {
 
   const fog = map.ground ? '#E9F3E6' : '#EAF5EE';
   return (
+    <GpuBoundary key={life}>
     <Canvas
-      key={quality}
+      key={`${quality}-${life}`}
       shadows={f.shadows}
       dpr={f.dpr}
       camera={{ fov: 72, near: 0.1, far: 700, position: [0, 10, 10] }}
       gl={{ antialias: !f.post, powerPreference: 'high-performance', toneMapping: f.post ? THREE.NoToneMapping : THREE.NeutralToneMapping, toneMappingExposure: 1.0 }}
+      onCreated={({ gl }) => { gl.debug.checkShaderErrors = !!import.meta.env.DEV; }}
       onPointerDown={(e) => { try { (e.target as HTMLCanvasElement).requestPointerLock?.()?.catch?.(() => {}); } catch { /* sandboxed */ } }}
     >
       <fog attach="fog" args={[fog, map.ground ? 70 : 60, map.ground ? 300 : 220]} />
@@ -256,7 +278,10 @@ export function Game({ mode }: { mode: ModeId }) {
       <Players />
       <Effects />
       <EnergyFx map={map} />
+      <ShaderWarmup />
+      <ContextGuard onDead={rebuild} />
       <Post quality={quality} />
     </Canvas>
+    </GpuBoundary>
   );
 }

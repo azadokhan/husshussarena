@@ -127,7 +127,7 @@ export class MotionFxEffect extends Effect {
       const turned = this.f0.angleTo(this.f1);
       // a real camera cut (respawn, demo cam, teleport) is instant: judge by rate, not per-frame size
       const fdt = Math.max(dt, 1 / 240);
-      if (moved < 9 && moved / fdt < 70 && turned < 1.3 && turned / fdt < 22) {
+      if (dt < 0.1 && moved < 9 && moved / fdt < 70 && turned < 1.3 && turned / fdt < 22) {
         this.tmp.invert();
         (u.get('uPrevViewProj')!.value as THREE.Matrix4).multiplyMatrices(this.prevProj, this.tmp);
         scale = 0.9 * (1 / 60) / Math.max(dt, 1 / 240);

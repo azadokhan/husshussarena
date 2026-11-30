@@ -89,8 +89,9 @@ export function EnergyFx({ map }: { map: MapDef }) {
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: fxTextures.glow, color: '#B6EE7A', transparent: true, depthWrite: false, toneMapped: false }));
       sp.visible = false; scene.add(sp); s.flashes.push({ s: sp, t: 1, life: 1, size: 1 });
     }
-    // two always-present impact lights (constant count so materials never recompile)
-    for (let i = 0; i < 2; i++) { const l = new THREE.PointLight('#C8FF9A', 0, 14, 1.6); scene.add(l); lights.current.push(l); }
+    // impact lights only on High (every lit surface pays for them); count fixed so shaders never change mid-match
+    if (settings.get().quality === 'high') for (let i = 0; i < 2; i++) { const l = new THREE.PointLight('#C8FF9A', 0, 14, 1.6); scene.add(l); lights.current.push(l); }
+    shardMesh.current?.setColorAt(0, new THREE.Color(1, 1, 1)); // per-shard colour from the start
     const sub = (sn: Snapshot) => { for (const e of sn.fx) if (e.t === 'shot' || e.t === 'beam' || e.t === 'elim' || e.t === 'finisher' || e.t === 'smash' || e.t === 'slam' || (e.t === 'hit' && (e.d ?? 0) >= 16) || (e.t === 'parry' && e.k === 'deflect')) s.events.push(e); };
     snapSubs.add(sub);
     return () => {
@@ -109,7 +110,7 @@ export function EnergyFx({ map }: { map: MapDef }) {
     f.t = 0; f.life = life; f.size = size; f.s.position.set(x, y, z); (f.s.material as THREE.SpriteMaterial).color.set(color); f.s.visible = true;
   };
   const light = (x: number, y: number, z: number, intensity: number, color = '#C8FF9A') => {
-    if (!Q(settings.get().quality).shadows) return;
+    if (!lights.current.length) return;
     const s = st.current, i = s.nextLight++ % lights.current.length, l = lights.current[i];
     if (!l) return;
     l.position.set(x, y, z); l.color.set(color); s.lightI[i] = intensity; s.lightT[i] = 0; l.intensity = intensity;
@@ -302,7 +303,7 @@ export function EnergyFx({ map }: { map: MapDef }) {
       <instancedMesh ref={waves} args={[waveGeo, undefined, MAX_SHOTS]} frustumCulled={false}>
         <meshBasicMaterial color="#9BDD5C" transparent opacity={0.9} depthWrite={false} toneMapped={false} side={THREE.DoubleSide} />
       </instancedMesh>
-      <instancedMesh ref={shardMesh} args={[new THREE.TetrahedronGeometry(1), undefined, MAX_SHARDS]} frustumCulled={false} castShadow>
+      <instancedMesh ref={shardMesh} args={[new THREE.TetrahedronGeometry(1), undefined, MAX_SHARDS]} frustumCulled={false}>
         <meshToonMaterial color="#FFFFFF" />
       </instancedMesh>
     </>

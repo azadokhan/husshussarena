@@ -133,6 +133,7 @@ export function Effects() {
   const parts = useRef<P[]>([]);
   const inst = useRef<THREE.InstancedMesh>(null!);
   const dummy = useMemo(() => new THREE.Object3D(), []);
+  useEffect(() => { inst.current?.setColorAt(0, new THREE.Color(1, 1, 1)); }, []);
   const pmat = useMemo(() => new THREE.MeshBasicMaterial({ toneMapped: false }), []);
   const pgeo = useMemo(() => new THREE.IcosahedronGeometry(0.08, 0), []);
   const spriteMats = useMemo(() => Array.from({ length: MAX_SPRITES }, () => new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })), []);
